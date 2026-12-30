@@ -77,7 +77,7 @@ Options:
   --profile <name>                 Active MCP profile (default: core)
   --enable <id1,id2>               Enable optional MCP integrations from catalog
   --isolate-context                During setup, also extract host MCPs -> Code Mode & host skills -> CapWiki
-  --action <audit|apply|restore>   Action for `isolate` command (default: audit)
+  --action <audit|apply|restore>   Action for isolate command (default: audit)
   --keep-direct <id1,id2>          MCP servers to keep directly exposed in host context
   --keep-skills <s1,s2>            Host skills to keep pinned in host context
   --gemini-dir <path>              Custom ~/.gemini directory for MCP isolation
