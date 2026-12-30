@@ -4,15 +4,16 @@
 .EXAMPLE
     .\setup.ps1
     .\setup.ps1 -Command doctor
-    .\setup.ps1 -Mode cloud -WorkerName my-codemode-worker
+    .\setup.ps1 -Mode hybrid -WorkerName my-codemode-worker -BridgeUrl https://bridge.yourdomain.dev
+    .\setup.ps1 -Command register-hosts
     .\setup.ps1 -Resume
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet("setup", "verify", "doctor", "update", "repair", "uninstall", "cloudflare", "isolate")]
+    [ValidateSet("setup", "verify", "doctor", "update", "repair", "uninstall", "cloudflare", "isolate", "register-hosts")]
     [string]$Command = "setup",
 
-    [ValidateSet("local", "cloud")]
+    [ValidateSet("local", "cloud", "hybrid")]
     [string]$Mode = "local",
 
     [ValidateSet("audit", "apply", "restore")]
@@ -27,9 +28,13 @@ param(
     [string]$KeepDirect = "",
     [string]$KeepSkills = "",
     [string]$GeminiDir = "",
+    [string]$CodexDir = "",
     [string]$SkillSourceDirs = "",
     [string]$ColdSkillsDir = "",
 
+    [switch]$AutoInstallNode,
+    [switch]$RegisterHosts,
+    [switch]$RollbackHosts,
     [switch]$IsolateContext,
     [switch]$Resume,
     [switch]$DryRun,
@@ -54,16 +59,24 @@ function Test-Node24 {
 
 if (-not (Test-Node24)) {
     Write-Host "[codemode-setup] Node.js >= 24.0.0 is required but was not found." -ForegroundColor Yellow
+    if ($DryRun) {
+        Write-Host "[codemode-setup] dry-run: would install Node.js 24+ via winget (OpenJS.NodeJS.LTS) and verify node -v >= 24."
+        exit 0
+    }
     $winget = Get-Command winget -ErrorAction SilentlyContinue
-    if ($winget -and -not $NonInteractive -and -not $DryRun) {
+    $shouldInstall = $false
+    if ($winget -and $AutoInstallNode) {
+        $shouldInstall = $true
+    } elseif ($winget -and -not $NonInteractive) {
         $reply = Read-Host "Install Node.js LTS via winget now? [y/N]"
-        if ($reply -match "^[Yy]$") {
-            & winget install --id OpenJS.NodeJS.LTS --accept-package-agreements --accept-source-agreements
-            $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
-        }
+        if ($reply -match "^[Yy]$") { $shouldInstall = $true }
+    }
+    if ($shouldInstall) {
+        & winget install --id OpenJS.NodeJS.LTS --accept-package-agreements --accept-source-agreements
+        $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
     }
     if (-not (Test-Node24)) {
-        Write-Error "Node.js >= 24.0.0 is required. Install from https://nodejs.org/ and re-run .\setup.ps1"
+        Write-Error "Node.js >= 24.0.0 is required. Install via 'winget install OpenJS.NodeJS.LTS' or https://nodejs.org/ and re-run .\setup.ps1"
         exit 1
     }
 }
@@ -81,10 +94,13 @@ if ($BridgeUrl) { $nodeArgs += @("--bridge-url", $BridgeUrl) }
 if ($AccountId) { $nodeArgs += @("--account-id", $AccountId) }
 if ($ConfirmDelete) { $nodeArgs += @("--confirm-delete", $ConfirmDelete) }
 if ($Command -eq "isolate") { $nodeArgs += @("--action", $IsolateAction) }
+if ($RegisterHosts) { $nodeArgs += "--register-hosts" }
+if ($RollbackHosts) { $nodeArgs += "--rollback" }
 if ($IsolateContext) { $nodeArgs += "--isolate-context" }
 if ($KeepDirect) { $nodeArgs += @("--keep-direct", $KeepDirect) }
 if ($KeepSkills) { $nodeArgs += @("--keep-skills", $KeepSkills) }
 if ($GeminiDir) { $nodeArgs += @("--gemini-dir", $GeminiDir) }
+if ($CodexDir) { $nodeArgs += @("--codex-dir", $CodexDir) }
 if ($SkillSourceDirs) { $nodeArgs += @("--skill-source-dirs", $SkillSourceDirs) }
 if ($ColdSkillsDir) { $nodeArgs += @("--cold-skills-dir", $ColdSkillsDir) }
 if ($Resume) { $nodeArgs += "--resume" }

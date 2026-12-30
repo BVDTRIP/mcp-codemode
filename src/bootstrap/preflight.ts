@@ -13,6 +13,17 @@ const execFileAsync = promisify(execFile);
 
 export const MIN_NODE_MAJOR = 24;
 
+export function getNodeInstallRecommendation(platform: NodeJS.Platform): string {
+  switch (platform) {
+    case "win32":
+      return "Install Node.js 24+ via `winget install OpenJS.NodeJS.LTS` or re-run `.\\setup.ps1 -AutoInstallNode`.";
+    case "darwin":
+      return "Install Node.js 24+ via `brew install node@24`, `fnm install 24`, or `./setup.sh --auto-install-node`.";
+    default:
+      return "Install Node.js 24+ via `fnm install 24`, `nvm install 24`, or `./setup.sh --auto-install-node` (https://nodejs.org/).";
+  }
+}
+
 export interface CommandProbeResult {
   found: boolean;
   version?: string;
@@ -120,7 +131,7 @@ export async function runPreflight(
         : `Node.js v${nodeVersion} is too old; Code Mode requires >=${MIN_NODE_MAJOR}.0.0 for node:sqlite.`,
     remediation:
       nodeMajor < MIN_NODE_MAJOR
-        ? "Install Node.js 24+ (Windows: winget install OpenJS.NodeJS.LTS; macOS: brew install node@24; Linux: nvm install 24)."
+        ? getNodeInstallRecommendation(process.platform)
         : undefined,
   });
 
@@ -163,19 +174,20 @@ export async function runPreflight(
     remediation: writable ? undefined : "Run from a user-writable clone directory.",
   });
 
+  const needsCloudflare = mode === "cloud" || mode === "hybrid";
   checks.push({
     id: "wrangler-cli",
     label: "Cloudflare Wrangler CLI",
     ok: wranglerProbe.found,
-    severity: mode === "cloud" ? "required" : "optional",
+    severity: needsCloudflare ? "required" : "optional",
     version: wranglerProbe.version,
     message: wranglerProbe.found
       ? `Wrangler available (${wranglerProbe.version}).`
-      : mode === "cloud"
-        ? "Wrangler not found; required for --mode cloud provisioning."
+      : needsCloudflare
+        ? `Wrangler not found; required for --mode ${mode} provisioning.`
         : "Wrangler not installed (not required for Local Mode; Miniflare v5 runs workerd locally).",
     remediation:
-      !wranglerProbe.found && mode === "cloud"
+      !wranglerProbe.found && needsCloudflare
         ? "Install Wrangler with `npm install -D wrangler` or `npx wrangler@latest`."
         : undefined,
   });
