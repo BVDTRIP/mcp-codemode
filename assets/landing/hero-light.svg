@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" width="1200" height="440" role="img" aria-label="MCP CodeMode — Four tools instead of 2,192, showing live workspace output">
+  <!-- Ground: pure #ffffff, zero grid, zero border -->
+  <rect width="1200" height="440" fill="#ffffff"/>
+
+  <!-- Left column: Two-line medium-weight grotesk headline + one plain sentence -->
+  <text x="56" y="118" fill="#0a0a0a" font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="56" font-weight="500" letter-spacing="-0.03em">MCP CodeMode</text>
+  <text x="56" y="176" fill="#0a0a0a" font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="40" font-weight="400" letter-spacing="-0.025em">Four tools instead of 2,192.</text>
+
+  <text x="56" y="226" fill="#3f3f3f" font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="400">An external discovery, policy, and Cloudflare workerd</text>
+  <text x="56" y="252" fill="#3f3f3f" font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="400">sandbox layer around untouched MCP servers.</text>
+
+  <!-- Quiet tabular figures anchored bottom-left -->
+  <rect x="56" y="302" width="40" height="3" fill="#b11226"/>
+  <text x="56" y="346" fill="#0a0a0a" font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="30" font-weight="500" letter-spacing="-0.02em">-99.83%</text>
+  <text x="56" y="372" fill="#5c5c5c" font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14">schema tokens (597,259 to 1,005)</text>
+
+  <text x="316" y="346" fill="#0a0a0a" font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="30" font-weight="500" letter-spacing="-0.02em">202 ms</text>
+  <text x="316" y="372" fill="#5c5c5c" font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14">3-server workflow (down from 526 ms)</text>
+
+  <!-- Right stage: Real product fragment on inverted dark instrument stage (Black & Crimson contrast) -->
+  <rect x="596" y="36" width="568" height="368" fill="#151515"/>
+
+  <rect x="596" y="36" width="568" height="44" fill="#1f1f1f"/>
+  <rect x="596" y="36" width="4" height="44" fill="#b11226"/>
+  <text x="618" y="63" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="13.5">$ node bin/mcp-codemode.mjs tui --snapshot --view workspace</text>
+
+  <text x="620" y="114" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="13" font-weight="600">CODE MODE  /  WORKSPACE</text>
+  <text x="620" y="138" fill="#8c8c8c" font-family="'JetBrains Mono', Consolas, monospace" font-size="12">1:workspace  2:capabilities  3:routing  4:executions  5:trace</text>
+
+  <rect x="612" y="156" width="536" height="30" fill="#1f1f1f"/>
+  <rect x="612" y="156" width="3" height="30" fill="#b11226"/>
+  <text x="626" y="176" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">&gt; COMPLETED  code    code_18edbcc83734447b   202 ms</text>
+
+  <text x="626" y="206" fill="#8c8c8c" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">  COMPLETED  code    code_0e395ea4341047f8   371 ms</text>
+  <text x="626" y="230" fill="#8c8c8c" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">  COMPLETED  single  exec_c1fe13cb4ab4495a   210 ms</text>
+
+  <rect x="612" y="254" width="536" height="128" fill="#0a0a0a"/>
+  <text x="628" y="280" fill="#8c8c8c" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">activeProfile</text>
+  <text x="860" y="280" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">extended</text>
+
+  <text x="628" y="304" fill="#8c8c8c" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">totalRegisteredServers</text>
+  <text x="860" y="304" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">107</text>
+
+  <text x="628" y="328" fill="#8c8c8c" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">totalIndexedCapabilities</text>
+  <text x="860" y="328" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">2,143</text>
+
+  <text x="628" y="352" fill="#8c8c8c" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">exposedToolsCount</text>
+  <text x="860" y="352" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5" font-weight="600">4  (codemode)</text>
+
+  <text x="628" y="372" fill="#8c8c8c" font-family="'JetBrains Mono', Consolas, monospace" font-size="12">sandboxEgress</text>
+  <text x="860" y="372" fill="#d4263b" font-family="'JetBrains Mono', Consolas, monospace" font-size="12">globalOutbound: null</text>
+</svg>

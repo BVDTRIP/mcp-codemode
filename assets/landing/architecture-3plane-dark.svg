@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" width="1200" height="560" role="img" aria-label="Three-plane separation architecture plate with margin notes">
+  <!-- Blueprint: Panel with margin notes (manual plate in center, notes in left and right margins, zero thin rules, zero grid) -->
+  <rect width="1200" height="560" fill="#0a0a0a"/>
+
+  <!-- Left Margin Notes -->
+  <g font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <text x="36" y="102" fill="#efefef" font-size="18" font-weight="500">Model surface</text>
+    <text x="36" y="128" fill="#8c8c8c" font-size="14">The host client sees one</text>
+    <text x="36" y="148" fill="#8c8c8c" font-size="14">gateway and strictly four</text>
+    <text x="36" y="168" fill="#8c8c8c" font-size="14">tools (~1,005 tokens).</text>
+
+    <text x="36" y="274" fill="#efefef" font-size="18" font-weight="500">Zero-egress isolate</text>
+    <text x="36" y="300" fill="#8c8c8c" font-size="14">Code Mode runs inside</text>
+    <text x="36" y="320" fill="#8c8c8c" font-size="14">Cloudflare workerd with</text>
+    <text x="36" y="340" fill="#b8b8b8" font-size="14">globalOutbound: null.</text>
+
+    <text x="36" y="440" fill="#efefef" font-size="18" font-weight="500">Untouched servers</text>
+    <text x="36" y="466" fill="#8c8c8c" font-size="14">Original STDIO and HTTP</text>
+    <text x="36" y="486" fill="#8c8c8c" font-size="14">MCPs spawn lazily and</text>
+    <text x="36" y="506" fill="#8c8c8c" font-size="14">restore via SHA-256.</text>
+  </g>
+
+  <!-- Center Technical Plate (stacked tonal planes, zero 1px boxes) -->
+  <rect x="280" y="32" width="640" height="496" fill="#151515"/>
+
+  <!-- Plane 3 band -->
+  <rect x="308" y="60" width="584" height="106" fill="#1f1f1f"/>
+  <rect x="308" y="60" width="4" height="106" fill="#b11226"/>
+  <text x="330" y="92" fill="#efefef" font-family="'Hanken Grotesk', -apple-system, 'Segoe UI', sans-serif" font-size="19" font-weight="500">Plane 3 — Exposed Gateway Surface</text>
+  <text x="330" y="122" fill="#b8b8b8" font-family="'JetBrains Mono', Consolas, monospace" font-size="13">search_capabilities · get_capability_details · execute · get_execution_status</text>
+  <text x="330" y="146" fill="#8c8c8c" font-family="'Hanken Grotesk', -apple-system, 'Segoe UI', sans-serif" font-size="13.5">Antigravity · Codex · Agent CLI · 9-View TUI · Inspector UI (/ui)</text>
+
+  <!-- Flow indicator -->
+  <polygon points="600,174 593,186 607,186" fill="#8c8c8c" transform="rotate(180 600 180)"/>
+
+  <!-- Plane 2 band (Control Plane & workerd) -->
+  <rect x="308" y="194" width="584" height="196" fill="#0f0f0f"/>
+  <text x="330" y="226" fill="#efefef" font-family="'Hanken Grotesk', -apple-system, 'Segoe UI', sans-serif" font-size="19" font-weight="500">Plane 2 — Control Plane &amp; workerd Sandbox</text>
+
+  <rect x="330" y="244" width="262" height="58" fill="#1a1a1a"/>
+  <text x="346" y="268" fill="#efefef" font-family="'Hanken Grotesk', -apple-system, 'Segoe UI', sans-serif" font-size="14.5" font-weight="500">workerd DynamicWorkerExecutor</text>
+  <text x="346" y="289" fill="#8c8c8c" font-family="'JetBrains Mono', Consolas, monospace" font-size="12">127.0.0.1:0 · 256-bit Bearer</text>
+
+  <rect x="606" y="244" width="264" height="58" fill="#1a1a1a"/>
+  <text x="622" y="268" fill="#efefef" font-family="'Hanken Grotesk', -apple-system, 'Segoe UI', sans-serif" font-size="14.5" font-weight="500">Ajv, Policy &amp; P5–P11 Router</text>
+  <text x="622" y="289" fill="#8c8c8c" font-family="'JetBrains Mono', Consolas, monospace" font-size="12">Planner · DAG · HMAC · Goldfish</text>
+
+  <rect x="330" y="314" width="262" height="58" fill="#1a1a1a"/>
+  <text x="346" y="338" fill="#efefef" font-family="'Hanken Grotesk', -apple-system, 'Segoe UI', sans-serif" font-size="14.5" font-weight="500">SQLite WAL Registry</text>
+  <text x="346" y="359" fill="#8c8c8c" font-family="'JetBrains Mono', Consolas, monospace" font-size="12">original / enriched / derived</text>
+
+  <rect x="606" y="314" width="264" height="58" fill="#1a1a1a"/>
+  <text x="622" y="338" fill="#efefef" font-family="'Hanken Grotesk', -apple-system, 'Segoe UI', sans-serif" font-size="14.5" font-weight="500">Native In-Process codeops</text>
+  <text x="622" y="359" fill="#8c8c8c" font-family="'JetBrains Mono', Consolas, monospace" font-size="12">search · outline · edits · checks</text>
+
+  <!-- Flow indicator -->
+  <polygon points="600,398 593,410 607,410" fill="#8c8c8c" transform="rotate(180 600 404)"/>
+
+  <!-- Plane 1 band -->
+  <rect x="308" y="418" width="584" height="84" fill="#1f1f1f"/>
+  <text x="330" y="450" fill="#efefef" font-family="'Hanken Grotesk', -apple-system, 'Segoe UI', sans-serif" font-size="19" font-weight="500">Plane 1 — Original Upstream MCP Servers</text>
+  <text x="330" y="478" fill="#b8b8b8" font-family="'Hanken Grotesk', -apple-system, 'Segoe UI', sans-serif" font-size="14">Lazy STDIO (node, python, uv, native binaries) and Streamable HTTP endpoints</text>
+
+  <!-- Right Margin Notes -->
+  <g font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <text x="952" y="102" fill="#efefef" font-size="18" font-weight="500">Four execution modes</text>
+    <text x="952" y="128" fill="#8c8c8c" font-size="14">plan (dry-run), single,</text>
+    <text x="952" y="148" fill="#8c8c8c" font-size="14">workflow (DAG), and code</text>
+    <text x="952" y="168" fill="#8c8c8c" font-size="14">(sandboxed JS/TS).</text>
+
+    <text x="952" y="274" fill="#efefef" font-size="18" font-weight="500">Out-of-band approval</text>
+    <text x="952" y="300" fill="#8c8c8c" font-size="14">Destructive mutations halt</text>
+    <text x="952" y="320" fill="#8c8c8c" font-size="14">with no secret leaked to</text>
+    <text x="952" y="340" fill="#8c8c8c" font-size="14">the model until approved.</text>
+
+    <text x="952" y="440" fill="#efefef" font-size="18" font-weight="500">In-sandbox filtering</text>
+    <text x="952" y="466" fill="#8c8c8c" font-size="14">62.7 KB upstream output</text>
+    <text x="952" y="486" fill="#8c8c8c" font-size="14">reduces to 7.2 KB before</text>
+    <text x="952" y="506" fill="#8c8c8c" font-size="14">returning to the LLM.</text>
+  </g>
+</svg>
