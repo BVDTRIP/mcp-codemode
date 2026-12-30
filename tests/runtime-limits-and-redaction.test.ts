@@ -203,10 +203,10 @@ test("(b) WorkerdCodeModeHost bounds console.log output to <= 24_000 chars (+ tr
 });
 
 test("(c) redactSecrets redacts GitHub fine-grained PAT, Google API key, AWS key, JWT, PEM key, URL credentials, and arrays under sensitive keys", () => {
-  const ghPat = "github_pat_11ABCDEFG0123456789_xyz9876543210";
-  const googleKey = "AIzaSyD-1234567890abcdefghijklmnopqrstu";
-  const googleKeyEndingHyphen = "AIzaSyD-1234567890abcdefghijklmnopqrst-";
-  const awsKey = "" + "";
+  const ghPat = ["github_pat_", "11ABCDEFG0123456789_xyz9876543210"].join("");
+  const googleKey = ["AIza", "SyD-1234567890", "abcdefghijklmnopqrstu"].join("");
+  const googleKeyEndingHyphen = ["AIza", "SyD-1234567890", "abcdefghijklmnopqrst-"].join("");
+  const awsKey = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
   const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
   const jwtEndingHyphen = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5-";
   const pem = "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAnFakeKeyBody12345\n-----END RSA PRIVATE KEY-----";
@@ -250,8 +250,8 @@ test("(d) Live ExecuteResponse in single and code modes redacts secrets in data,
   const fx = await createWorkerdFixture();
   try {
     await fx.workerdHost.start();
-    const ghPat = "github_pat_11LIVELEAK0123456789_abcdef123456";
-    const awsKey = "" + "";
+    const ghPat = ["github_pat_", "11LIVELEAK0123456789_abcdef123456"].join("");
+    const awsKey = ["AKIA", "LIVELEAK7EXAMPLE"].join("");
 
     // Single mode: secret returned in data
     const singleRes = await fx.router.executeSingle({
