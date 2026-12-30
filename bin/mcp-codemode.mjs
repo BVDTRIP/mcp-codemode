@@ -15,6 +15,7 @@ const LIFECYCLE_COMMANDS = new Set([
   "uninstall",
   "cloudflare",
   "isolate",
+  "register-hosts",
 ]);
 
 const args = process.argv.slice(2);

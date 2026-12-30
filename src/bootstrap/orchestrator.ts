@@ -21,6 +21,16 @@ import {
   restoreHostContextIsolation,
 } from "../isolation/host-isolation-manager.ts";
 import {
+  applyCodexHostIsolation,
+  auditCodexHostExposure,
+  restoreCodexHostIsolation,
+} from "../isolation/codex-host-isolation-manager.ts";
+import {
+  registerCodeModeInHosts,
+  rollbackHostRegistrations,
+  type SupportedMcpHostId,
+} from "./host-registrar.ts";
+import {
   applySkillContextIsolation,
   auditSkillContextIsolation,
   restoreSkillContextIsolation,
@@ -47,7 +57,8 @@ export type LifecycleCommand =
   | "repair"
   | "uninstall"
   | "cloudflare"
-  | "isolate";
+  | "isolate"
+  | "register-hosts";
 
 export interface OrchestratorOptions {
   repoRoot: string;
@@ -64,9 +75,13 @@ export interface OrchestratorOptions {
   workerName?: string;
   bridgeUrl?: string;
   accountId?: string;
+  registerHosts?: boolean;
+  rollbackHosts?: boolean;
+  targetHosts?: SupportedMcpHostId[];
   isolateContext?: boolean;
   isolateAction?: "audit" | "apply" | "restore";
   geminiDir?: string;
+  codexDir?: string;
   keepDirectServers?: string[];
   skillSourceDirs?: string[];
   coldSkillsDir?: string;
@@ -123,15 +138,51 @@ export async function runLifecycle(opts: OrchestratorOptions): Promise<{
     };
   }
 
+  if (opts.command === "register-hosts") {
+    if (opts.rollbackHosts) {
+      const rb = rollbackHostRegistrations(repoRoot);
+      return {
+        ok: rb.ok,
+        command: "register-hosts",
+        summary: rb.ok
+          ? `Rolled back ${rb.restoredCount} MCP host config(s).`
+          : `Host registration rollback encountered ${rb.errors.length} error(s).`,
+        details: rb as unknown as Record<string, unknown>,
+      };
+    }
+    const reg = registerCodeModeInHosts({
+      repoRoot,
+      hosts: opts.targetHosts,
+      detection: { geminiDir: opts.geminiDir, codexDir: opts.codexDir },
+      dryRun: opts.dryRun,
+    });
+    const registeredCount = reg.results.filter((r) => r.status === "registered").length;
+    const alreadyCount = reg.results.filter((r) => r.status === "already_registered").length;
+    return {
+      ok: reg.ok,
+      command: "register-hosts",
+      summary: reg.ok
+        ? `Host registration complete: ${registeredCount} registered, ${alreadyCount} already configured (${reg.results.length} detected).`
+        : `Host registration completed with errors (${reg.results.filter((r) => r.status === "error").length} failed).`,
+      details: reg as unknown as Record<string, unknown>,
+    };
+  }
+
   if (opts.command === "isolate") {
     const action = opts.isolateAction ?? "audit";
     const stateDir = path.join(repoRoot, ".codemode-backups", "host-isolation");
+    const codexStateDir = path.join(repoRoot, ".codemode-backups", "codex-host-isolation");
+    const home = process.env.USERPROFILE || process.env.HOME || "";
     const hasGemini = opts.geminiDir
       ? fs.existsSync(path.join(opts.geminiDir, "config", "mcp_config.json"))
-      : fs.existsSync(path.join(process.env.USERPROFILE || process.env.HOME || "", ".gemini", "config", "mcp_config.json"));
+      : fs.existsSync(path.join(home, ".gemini", "config", "mcp_config.json"));
+    const hasCodex = opts.codexDir
+      ? fs.existsSync(path.join(opts.codexDir, "config.toml"))
+      : fs.existsSync(path.join(home, ".codex", "config.toml"));
 
     if (action === "audit") {
       const mcpAudit = hasGemini ? auditHostClientExposure({ geminiDir: opts.geminiDir }) : null;
+      const codexAudit = hasCodex ? auditCodexHostExposure({ codexDir: opts.codexDir }) : null;
       const skillAudit = auditSkillContextIsolation({
         repoRoot,
         sourceDirs: opts.skillSourceDirs,
@@ -141,8 +192,8 @@ export async function runLifecycle(opts: OrchestratorOptions): Promise<{
       return {
         ok: true,
         command: "isolate",
-        summary: `Context isolation audit: ${mcpAudit ? `${mcpAudit.exposedServersCount} active host MCPs` : "no host mcp_config.json"} + ${skillAudit.offloadCandidates.length} host skill(s) ready to offload to CapWiki (~${skillAudit.estimatedPromptTokensSaved} prompt tokens saved).`,
-        details: { action, mcpAudit, skillAudit },
+        summary: `Context isolation audit: ${mcpAudit ? `${mcpAudit.exposedServersCount} Gemini MCPs` : "no Gemini config"}, ${codexAudit ? `${codexAudit.enabledUserMcpCount} Codex MCPs` : "no Codex config"} + ${skillAudit.offloadCandidates.length} host skill(s) ready to offload to CapWiki (~${skillAudit.estimatedPromptTokensSaved} prompt tokens saved).`,
+        details: { action, mcpAudit, codexAudit, skillAudit },
       };
     }
 
@@ -150,18 +201,23 @@ export async function runLifecycle(opts: OrchestratorOptions): Promise<{
       const mcpRestore = hasGemini
         ? restoreHostContextIsolation({ geminiDir: opts.geminiDir, stateDir })
         : { restoredFilesCount: 0 };
+      const codexRestore =
+        hasCodex && fs.existsSync(codexStateDir)
+          ? restoreCodexHostIsolation({ codexDir: opts.codexDir, stateDir: codexStateDir })
+          : { restored: false, configPath: "" };
       const skillRestore = restoreSkillContextIsolation(repoRoot);
       return {
         ok: true,
         command: "isolate",
-        summary: `Restored host context: ${mcpRestore.restoredFilesCount} MCP config file(s), ${skillRestore.restoredCount} skill(s).`,
-        details: { action, mcpRestore, skillRestore },
+        summary: `Restored host context: ${mcpRestore.restoredFilesCount} Gemini file(s), ${codexRestore.restored ? 1 : 0} Codex file(s), ${skillRestore.restoredCount} skill(s).`,
+        details: { action, mcpRestore, codexRestore, skillRestore },
       };
     }
 
     // action === "apply"
     if (opts.dryRun) {
       const mcpAudit = hasGemini ? auditHostClientExposure({ geminiDir: opts.geminiDir }) : null;
+      const codexAudit = hasCodex ? auditCodexHostExposure({ codexDir: opts.codexDir }) : null;
       const skillAudit = auditSkillContextIsolation({
         repoRoot,
         sourceDirs: opts.skillSourceDirs,
@@ -171,8 +227,8 @@ export async function runLifecycle(opts: OrchestratorOptions): Promise<{
       return {
         ok: true,
         command: "isolate",
-        summary: "Context isolation dry-run: would isolate host MCPs into Code Mode (4-tool surface) and offload non-pinned skills into CapWiki cold storage.",
-        details: { dryRun: true, action, mcpAudit, skillAudit },
+        summary: "Context isolation dry-run: would isolate Gemini & Codex host MCPs into Code Mode (4-tool surface) and offload non-pinned skills into CapWiki cold storage.",
+        details: { dryRun: true, action, mcpAudit, codexAudit, skillAudit },
       };
     }
 
@@ -182,6 +238,13 @@ export async function runLifecycle(opts: OrchestratorOptions): Promise<{
           stateDir,
           gatewayRepoRoot: repoRoot,
           directPassthroughServers: opts.keepDirectServers,
+        })
+      : null;
+    const codexApplied = hasCodex
+      ? applyCodexHostIsolation({
+          codexDir: opts.codexDir,
+          stateDir: codexStateDir,
+          directMcpServers: opts.keepDirectServers,
         })
       : null;
     const skillApplied = applySkillContextIsolation({
@@ -194,8 +257,8 @@ export async function runLifecycle(opts: OrchestratorOptions): Promise<{
     return {
       ok: true,
       command: "isolate",
-      summary: `Unified context isolation applied: MCP host exposure ${mcpApplied ? `${mcpApplied.before.exposedServersCount} -> ${mcpApplied.after.exposedServersCount} server(s)` : "not present"}; ${skillApplied.movedCount} skill(s) moved out of host context into CapWiki.`,
-      details: { action, mcpApplied, skillApplied },
+      summary: `Unified context isolation applied: Gemini ${mcpApplied ? `${mcpApplied.before.exposedServersCount} -> ${mcpApplied.after.exposedServersCount}` : "n/a"}, Codex ${codexApplied ? `${codexApplied.before.enabledUserMcpCount} -> ${codexApplied.after.enabledUserMcpCount}` : "n/a"}; ${skillApplied.movedCount} skill(s) moved out of host context into CapWiki.`,
+      details: { action, mcpApplied, codexApplied, skillApplied },
     };
   }
 
@@ -463,6 +526,32 @@ export async function runLifecycle(opts: OrchestratorOptions): Promise<{
     } else {
       recordStep(repoRoot, state, "cloudflare", "skipped", {
         message: "Local Mode active: Cloudflare workerd runs locally via Miniflare v5 (no cloud account required).",
+      });
+    }
+  }
+
+  // Step 5.4: Optional Automatic MCP Host Registration
+  if (!shouldSkip("register-hosts")) {
+    if (opts.registerHosts) {
+      const regRes = await runLifecycle({
+        ...opts,
+        command: "register-hosts",
+      });
+      if (!regRes.ok) {
+        recordStep(repoRoot, state, "register-hosts", "failed", { error: regRes.summary });
+        return {
+          ok: false,
+          command: opts.command,
+          summary: `Host registration failed: ${regRes.summary}`,
+          details: { registration: regRes, state },
+        };
+      }
+      recordStep(repoRoot, state, "register-hosts", "completed", {
+        message: regRes.summary,
+      });
+    } else {
+      recordStep(repoRoot, state, "register-hosts", "skipped", {
+        message: "Pass --register-hosts or run `register-hosts` to auto-register Code Mode in detected MCP hosts (with backup & rollback).",
       });
     }
   }

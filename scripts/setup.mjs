@@ -32,6 +32,7 @@ const validCommands = new Set([
   "uninstall",
   "cloudflare",
   "isolate",
+  "register-hosts",
 ]);
 
 let command = "setup";
@@ -68,7 +69,8 @@ Commands:
   repair       Force clean rebuild and re-verify
   uninstall    Remove only local installer-managed build/data/logs/state
   cloudflare   Provision or verify optional Cloudflare Cloud Worker
-  isolate      Unified host context isolation: route MCPs -> Code Mode & offload skills -> CapWiki
+  isolate         Unified host context isolation: route Gemini & Codex MCPs -> Code Mode & offload skills -> CapWiki
+  register-hosts  Auto-register Code Mode in detected MCP hosts (Antigravity/Gemini, Codex, Claude Desktop, Cursor) with backup & rollback
 
 Options:
   --mode <local|cloud|hybrid>      Execution & deployment mode (default: local)
@@ -168,9 +170,12 @@ const result = await runLifecycle({
   workerName: getFlag("--worker-name"),
   bridgeUrl: getFlag("--bridge-url"),
   accountId: getFlag("--account-id"),
+  registerHosts: hasFlag("--register-hosts"),
+  rollbackHosts: hasFlag("--rollback"),
   isolateContext: hasFlag("--isolate-context"),
   isolateAction: isolateActionRaw === "apply" || isolateActionRaw === "restore" ? isolateActionRaw : "audit",
   geminiDir: getFlag("--gemini-dir"),
+  codexDir: getFlag("--codex-dir"),
   keepDirectServers: splitCsv(getFlag("--keep-direct")),
   skillSourceDirs: splitCsv(getFlag("--skill-source-dirs")),
   coldSkillsDir: getFlag("--cold-skills-dir"),
