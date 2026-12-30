@@ -415,3 +415,115 @@ test("Vendored Python CapWiki discovers both bundled skills (ACW_BUNDLED_SKILLS_
     fs.rmSync(env.root, { recursive: true, force: true });
   }
 });
+
+test("Shared identical skill across multiple harnesses restores to EVERY harness byte-for-byte without data loss", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-shared-skill-restore-"));
+  const fakeRepo = path.join(root, "repo");
+  const fakeHome = path.join(root, "fake-home");
+
+  try {
+    fs.mkdirSync(path.join(fakeRepo, "config"), { recursive: true });
+    fs.mkdirSync(path.join(fakeRepo, "skills"), { recursive: true });
+    fs.copyFileSync(path.join(REPO_ROOT, ".env.example"), path.join(fakeRepo, ".env.example"));
+
+    const sharedContent = [
+      "---",
+      "name: shared",
+      "description: Identical skill installed in both Gemini and Codex harnesses",
+      "---",
+      "# Shared Skill",
+      "Payload: SHARED_MULTI_HARNESS_42.",
+      "",
+    ].join("\n");
+
+    const geminiShared = path.join(fakeHome, ".gemini", "skills", "shared", "SKILL.md");
+    const codexShared = path.join(fakeHome, ".codex", "skills", "shared", "SKILL.md");
+    fs.mkdirSync(path.dirname(geminiShared), { recursive: true });
+    fs.mkdirSync(path.dirname(codexShared), { recursive: true });
+    fs.writeFileSync(geminiShared, sharedContent, "utf-8");
+    fs.writeFileSync(codexShared, sharedContent, "utf-8");
+    const origHash = sha256Buffer(Buffer.from(sharedContent, "utf-8"));
+
+    const applied = applySkillContextIsolation({ repoRoot: fakeRepo, homeDir: fakeHome });
+    assert.equal(applied.ok, true);
+    assert.equal(fs.existsSync(geminiShared), false);
+    assert.equal(fs.existsSync(codexShared), false);
+
+    const restored = restoreSkillContextIsolation(fakeRepo);
+    assert.equal(restored.ok, true);
+    assert.equal(restored.restoredCount, 2, "Both harness copies must be restored");
+    assert.equal(restored.skippedCount, 0);
+    assert.equal(fs.existsSync(geminiShared), true, ".gemini/skills/shared must be restored");
+    assert.equal(fs.existsSync(codexShared), true, ".codex/skills/shared must be restored");
+    assert.equal(sha256Buffer(fs.readFileSync(geminiShared)), origHash);
+    assert.equal(sha256Buffer(fs.readFileSync(codexShared)), origHash);
+    assert.equal(
+      fs.existsSync(path.join(fakeRepo, "data", "capwiki", "inactive-skills", "shared")),
+      false,
+      "Shared inactive backup dir should be cleaned up once all referencing records are restored",
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("capwikiVerification succeeds when SKILL.md frontmatter name differs from directory name, and missing backup SKILL.md blocks restore pre-copy", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-frontmatter-and-integrity-"));
+  const fakeRepo = path.join(root, "repo");
+  const fakeHome = path.join(root, "fake-home");
+
+  try {
+    fs.mkdirSync(path.join(fakeRepo, "config"), { recursive: true });
+    fs.mkdirSync(path.join(fakeRepo, "skills"), { recursive: true });
+    fs.copyFileSync(path.join(REPO_ROOT, ".env.example"), path.join(fakeRepo, ".env.example"));
+    fs.copyFileSync(
+      path.join(REPO_ROOT, "config", "servers.example.json"),
+      path.join(fakeRepo, "config", "servers.example.json"),
+    );
+    fs.copyFileSync(
+      path.join(REPO_ROOT, "config", "policies.json"),
+      path.join(fakeRepo, "config", "policies.json"),
+    );
+
+    const skillDir = path.join(fakeHome, ".gemini", "skills", "folder-slug-name");
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: custom-frontmatter-name\ndescription: Skill whose frontmatter name differs from folder name\n---\n# Custom\n",
+      "utf-8",
+    );
+
+    const applyRes = await runLifecycle({
+      repoRoot: fakeRepo,
+      command: "isolate",
+      isolateAction: "apply",
+      homeDir: fakeHome,
+    });
+    assert.equal(applyRes.ok, true, "apply must succeed when frontmatter name differs from folder name");
+    const verification = applyRes.details.capwikiVerification as {
+      ok: boolean;
+      verifiedCount: number;
+      missing: string[];
+    };
+    assert.equal(verification.ok, true);
+    assert.equal(verification.verifiedCount, 1);
+    assert.deepEqual(verification.missing, []);
+
+    // Simulate corrupted backup (delete SKILL.md inside inactive-skills backup)
+    const backupSkillMd = path.join(fakeRepo, "data", "capwiki", "inactive-skills", "folder-slug-name", "SKILL.md");
+    fs.rmSync(backupSkillMd, { force: true });
+
+    assert.throws(
+      () => restoreSkillContextIsolation(fakeRepo),
+      /SHA-256 integrity check failed/i,
+      "Restore must fail before copying when backup SKILL.md is missing",
+    );
+    assert.equal(
+      fs.existsSync(skillDir),
+      false,
+      "Corrupted backup must NOT be copied into original host directory",
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

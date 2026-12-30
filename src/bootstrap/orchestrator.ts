@@ -274,10 +274,24 @@ export async function runLifecycle(opts: OrchestratorOptions): Promise<{
       repoRoot,
       skillDirs: [path.join(repoRoot, "skills"), skillApplied.inactiveSkillsDir],
     });
+    const indexedSkills = verifyStore.listAll();
     const missingFromCapWiki: string[] = [];
     for (const movedName of skillApplied.movedSkills) {
-      const hits = verifyStore.search(movedName, 10);
-      if (!hits.some((h) => h.name.toLowerCase() === movedName.toLowerCase())) {
+      const movedLower = movedName.toLowerCase();
+      const matched = indexedSkills.find((h) => {
+        const dirBase = path.basename(h.dirPath).toLowerCase();
+        return (
+          h.name.toLowerCase() === movedLower ||
+          dirBase === movedLower ||
+          dirBase.startsWith(`${movedLower}-`)
+        );
+      });
+      if (!matched) {
+        missingFromCapWiki.push(movedName);
+        continue;
+      }
+      const searchHits = verifyStore.search(matched.name, 50);
+      if (!searchHits.some((h) => h.canonicalId === matched.canonicalId)) {
         missingFromCapWiki.push(movedName);
       }
     }

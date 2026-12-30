@@ -159,7 +159,10 @@ function triggerVendoredCapWikiRefresh(repoRoot: string): boolean {
     return false;
   }
 
-  const vaultRoot = path.join(resolvedRepo, "data", "capwiki");
+  const rawVaultRoot = process.env.ACW_VAULT_ROOT?.trim();
+  const vaultRoot = rawVaultRoot
+    ? path.resolve(resolvedRepo, rawVaultRoot)
+    : path.join(resolvedRepo, "data", "capwiki");
   const bundledDir = path.join(resolvedRepo, "skills");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -422,20 +425,31 @@ export function restoreSkillContextIsolation(repoRoot: string): {
   }
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8")) as SkillIsolationManifest;
+  const records = [...(manifest.records ?? [])];
+  const refCounts = new Map<string, number>();
+  for (const rec of records) {
+    const rawBackupDir = rec.inactiveDir ?? rec.coldDir;
+    if (!rawBackupDir) continue;
+    const key = path.resolve(rawBackupDir);
+    refCounts.set(key, (refCounts.get(key) ?? 0) + 1);
+  }
+
+  const restoredCounts = new Map<string, number>();
   let restoredCount = 0;
   let skippedCount = 0;
 
-  for (const rec of [...(manifest.records ?? [])].reverse()) {
+  for (const rec of [...records].reverse()) {
     const backupDir = rec.inactiveDir ?? rec.coldDir;
     if (!backupDir || !fs.existsSync(backupDir)) {
       skippedCount += 1;
       continue;
     }
 
-    const backupSkillMd = path.join(backupDir, "SKILL.md");
-    if (rec.skillMdSha256 && fs.existsSync(backupSkillMd) && hashFile(backupSkillMd) !== rec.skillMdSha256) {
+    const resolvedBackupDir = path.resolve(backupDir);
+    const backupSkillMd = path.join(resolvedBackupDir, "SKILL.md");
+    if (rec.skillMdSha256 && (!fs.existsSync(backupSkillMd) || hashFile(backupSkillMd) !== rec.skillMdSha256)) {
       throw new Error(
-        `SHA-256 mismatch for backed-up skill '${rec.name}' at '${backupDir}'; refusing to overwrite '${rec.originalDir}'.`,
+        `SHA-256 integrity check failed for backed-up skill '${rec.name}' at '${resolvedBackupDir}' (missing or corrupted SKILL.md); refusing to overwrite '${rec.originalDir}'.`,
       );
     }
 
@@ -443,7 +457,7 @@ export function restoreSkillContextIsolation(repoRoot: string): {
       const origSkillMd = path.join(rec.originalDir, "SKILL.md");
       // Handle recovery from a mid-migration crash where source was not yet deleted
       if (rec.skillMdSha256 && fs.existsSync(origSkillMd) && hashFile(origSkillMd) === rec.skillMdSha256) {
-        fs.rmSync(backupDir, { recursive: true, force: true });
+        restoredCounts.set(resolvedBackupDir, (restoredCounts.get(resolvedBackupDir) ?? 0) + 1);
         restoredCount += 1;
         continue;
       }
@@ -452,15 +466,22 @@ export function restoreSkillContextIsolation(repoRoot: string): {
     }
 
     fs.mkdirSync(path.dirname(rec.originalDir), { recursive: true });
-    fs.cpSync(backupDir, rec.originalDir, { recursive: true });
+    fs.cpSync(resolvedBackupDir, rec.originalDir, { recursive: true });
     const restoredSkillMd = path.join(rec.originalDir, "SKILL.md");
     if (rec.skillMdSha256 && (!fs.existsSync(restoredSkillMd) || hashFile(restoredSkillMd) !== rec.skillMdSha256)) {
       throw new Error(
-        `SHA-256 verification failed after restoring skill '${rec.name}' to '${rec.originalDir}'. Backup preserved at '${backupDir}'.`,
+        `SHA-256 verification failed after restoring skill '${rec.name}' to '${rec.originalDir}'. Backup preserved at '${resolvedBackupDir}'.`,
       );
     }
-    fs.rmSync(backupDir, { recursive: true, force: true });
+    restoredCounts.set(resolvedBackupDir, (restoredCounts.get(resolvedBackupDir) ?? 0) + 1);
     restoredCount += 1;
+  }
+
+  // Defer deleting each backupDir until ALL manifest records referencing it have been restored & verified
+  for (const [resolvedBackupDir, totalRefs] of refCounts.entries()) {
+    if ((restoredCounts.get(resolvedBackupDir) ?? 0) === totalRefs && fs.existsSync(resolvedBackupDir)) {
+      fs.rmSync(resolvedBackupDir, { recursive: true, force: true });
+    }
   }
 
   fs.rmSync(manifestPath, { force: true });
