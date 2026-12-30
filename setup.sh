@@ -102,13 +102,47 @@ if ! check_node24; then
   fi
 fi
 
-# Strip wrapper-only flag before forwarding to scripts/setup.mjs
-FILTERED_ARGS=""
+# Strip wrapper-only flags before forwarding to scripts/setup.mjs
+CAPWIKI_MODE=""
+EXPECT_CAPWIKI_MODE=0
 for arg in "$@"; do
-  if [ "$arg" != "--auto-install-node" ]; then
-    set -- "$@" "$arg"
+  if [ "$EXPECT_CAPWIKI_MODE" -eq 1 ]; then
+    CAPWIKI_MODE="$arg"
+    EXPECT_CAPWIKI_MODE=0
+    shift
+    continue
   fi
+  case "$arg" in
+    --auto-install-node)
+      ;;
+    --capwiki-mode)
+      EXPECT_CAPWIKI_MODE=1
+      ;;
+    --capwiki-mode=*)
+      CAPWIKI_MODE="${arg#--capwiki-mode=}"
+      ;;
+    *)
+      set -- "$@" "$arg"
+      ;;
+  esac
   shift
 done
+
+if [ "$EXPECT_CAPWIKI_MODE" -eq 1 ]; then
+  echo "[codemode-setup] ERROR: --capwiki-mode requires a value (auto|python|native|external)." >&2
+  exit 1
+fi
+
+if [ -n "$CAPWIKI_MODE" ]; then
+  case "$CAPWIKI_MODE" in
+    auto|python|native|external)
+      export CODEMODE_CAPWIKI_MODE="$CAPWIKI_MODE"
+      ;;
+    *)
+      echo "[codemode-setup] ERROR: Invalid --capwiki-mode '$CAPWIKI_MODE'. Expected: auto, python, native, or external." >&2
+      exit 1
+      ;;
+  esac
+fi
 
 exec node "$REPO_ROOT/scripts/setup.mjs" "$@"

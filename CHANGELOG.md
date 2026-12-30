@@ -6,6 +6,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 ## [Unreleased]
 
 ### Added
+- **Vendored 10-Tool CapWiki Python Engine (`vendor/capwiki/`):** Embedded the portable CapWiki Python engine with isolated `.venv-capwiki/` bootstrap (`src/bootstrap/capwiki-bootstrap.ts`) and automatic fallback to the in-process TypeScript native CapWiki provider when Python `>= 3.12` is unavailable.
+- **CapWiki Runtime Mode & Vault Configuration:** Wired `CODEMODE_CAPWIKI_MODE` (`auto | python | native | external`) and `ACW_VAULT_ROOT` into `src/mcp-gateway/cli-runtime.ts`, `setup.ps1 -CapWikiMode`, and `setup.sh --capwiki-mode`, with end-to-end 10-tool `workerd` verification (`npm run test:capwiki-python`).
+- **Active-to-Inactive Skill Offloading:** Added multi-harness skill offloading (`isolate --action audit|apply|restore`) moving **active** host skills into **inactive** CapWiki storage (`data/capwiki/inactive-skills/`) with SHA-256 backup/restore manifests and on-demand serving via `mcp.capability_wiki`.
+- **3-OS Python CapWiki CI Matrix:** Added SHA-pinned `actions/setup-python` (Python 3.12), isolated `.venv-capwiki` provisioning, vendored CapWiki `pytest` suite, and `npm run test:capwiki-python` across Linux, Windows, and macOS in `.github/workflows/ci.yml`.
 - **3-Mode Execution Architecture (`local` | `cloud` | `hybrid`):** Added `RemoteWorkerCodeModeHost` (`src/worker/remote-worker-host.ts`) and wired `CODEMODE_EXECUTION_MODE` in `cli-runtime.ts` with end-to-end tests for all three modes.
 - **Shared Bridge Secret Synchronization:** Added `src/security/bridge-secret.ts` persisting a gitignored `0600` `.codemode-bridge.secret` shared between `startLoopbackBridge` and Cloudflare `BRIDGE_TOKEN` secret.
 - **Multi-Host MCP Auto-Registration & Rollback:** Added `src/bootstrap/host-registrar.ts` and `register-hosts` command (Antigravity/Gemini, Codex, Claude Desktop, Cursor) with SHA-256 backups, non-destructive merge, and rollback; wired Codex isolation into `isolate`.

@@ -10,40 +10,52 @@ Collapse dozens of MCP servers and thousands of tool schemas down to **strictly 
 
 ### Prerequisites
 - **Node.js `>= 24.0.0`** (uses built-in `node:sqlite` WAL registry; `setup.ps1` can guide installation via `winget` on Windows).
+- **Python `>= 3.12` (optional, recommended):** enables the full vendored 10-tool **CapWiki** Python engine inside an isolated `.venv-capwiki/` virtual environment. If Python `>= 3.12` is unavailable, Code Mode automatically falls back to the built-in TypeScript native CapWiki provider with zero setup friction.
 - **Cloudflare account:** **Not required** for Local Mode (default). Optional only for Cloud/Hybrid Workers deployment.
 
 ### Windows (PowerShell 5.1+)
+
 ```powershell
 git clone <your-repo-url> mcp-codemode
 cd mcp-codemode
 .\setup.ps1
+# Optional: explicitly select CapWiki backend (auto | python | native | external)
+.\setup.ps1 -CapWikiMode auto
 ```
 
 ### macOS / Linux
+
 ```sh
 git clone <your-repo-url> mcp-codemode
 cd mcp-codemode
 chmod +x setup.sh
 ./setup.sh
+# Optional: explicitly select CapWiki backend (auto | python | native | external)
+./setup.sh --capwiki-mode auto
 ```
 
 What the installer does automatically:
 1. **Preflight:** verifies Node `>=24`, `npm`, write permissions, and detects any existing installation.
 2. **Dependencies:** runs `npm ci` (skipped idempotently if already installed).
-3. **Configuration & Native CapWiki:** initializes `.env` (from `.env.example`) and `config/servers.local.json` (from `config/servers.example.json`) without ever overwriting existing customizations, and indexes bundled + configured `SKILL.md` directories via the built-in native **CapWiki (`capability-wiki`)** provider (`src/native/capwiki/`).
+3. **Configuration & CapWiki Bootstrap:** initializes `.env` (from `.env.example`) and `config/servers.local.json` (from `config/servers.example.json`) without ever overwriting existing customizations, provisions `.venv-capwiki/` for the vendored 10-tool CapWiki Python engine when Python `>= 3.12` is detected (or falls back automatically to the built-in TypeScript native CapWiki provider), and indexes bundled + configured `SKILL.md` directories.
 4. **Build:** bundles the Cloudflare Worker (`dist/codemode-worker.mjs`) via `esbuild`.
 5. **Cloudflare (optional):** in `--mode local` (default), runs `workerd` locally via Miniflare v5 with zero cloud setup; in `--mode cloud`, guides Wrangler authentication, generates `wrangler.local.jsonc`, provisions `BRIDGE_TOKEN`, deploys, and verifies `/health`.
 6. **Verify:** executes `doctor` including live SQLite registry discovery, `workerd` sandbox execution, and a live **CapWiki <-> Code Mode** bridge call (`mcp.capability_wiki.search_skills` + `load_skill` inside `workerd`).
 
 ---
 
-## Native CapWiki <-> Code Mode Integration
+## CapWiki <-> Code Mode Integration
 
-CapWiki (`capability-wiki`) is built natively in-process alongside `codeops` (zero Python dependency required in default `CODEMODE_CAPWIKI_MODE=native`):
+Code Mode ships with a vendored 10-tool **CapWiki (`capability-wiki`)** Python engine (`vendor/capwiki/`) provisioned into a local isolated `.venv-capwiki/` virtual environment (never touching global `site-packages`), plus a built-in TypeScript native CapWiki fallback (`src/native/capwiki/`).
 
-- **Tools exposed through Code Mode:** `search_skills` (single or multi-domain `queries`), `plan_skill_discovery`, `load_skill`, `read_skill`, `get_skill_metadata`, `list_skills`.
-- **Skill roots:** configured via `CODEMODE_CAPWIKI_SKILL_DIRS` (defaults to `skills/`, pre-populated with starter skills for Code Mode, Cloudflare Workers, and security hardening).
-- **External CapWiki override:** set `CODEMODE_CAPWIKI_MODE=external` in `.env` if you prefer bridging an external `capability-wiki` MCP server.
+- **Backend selection (`CODEMODE_CAPWIKI_MODE`):**
+  - `auto` (default): uses the vendored 10-tool Python CapWiki engine when `.venv-capwiki/` is ready, and automatically falls back to the in-process TypeScript native provider on Node-only machines.
+  - `python`: forces the vendored 10-tool Python CapWiki engine via `.venv-capwiki/`.
+  - `native`: forces the zero-Python in-process TypeScript CapWiki provider.
+  - `external`: bridges an external `capability-wiki` MCP server configured by the user.
+  - Can be passed at install time via `.\setup.ps1 -CapWikiMode <auto|python|native|external>` or `./setup.sh --capwiki-mode <auto|python|native|external>`.
+- **10-tool Python CapWiki surface inside `mcp.capability_wiki`:** `search_skills`, `plan_skill_discovery`, `read_skill`, `read_skill_resource`, `search_plugins`, `get_plugin_details`, `get_skill_metadata`, `load_skill`, `get_dependencies`, and `record_skill_feedback` (TypeScript `native` fallback exposes core `search_skills`, `plan_skill_discovery`, `load_skill`, `read_skill`, `get_skill_metadata`, and `list_skills`).
+- **Vault & skill roots:** `ACW_VAULT_ROOT` sets the local CapWiki state & vault directory (defaults to `data/capwiki/`), `CODEMODE_CAPWIKI_SKILL_DIRS` configures additional `SKILL.md` roots, and offloaded inactive skills live in `data/capwiki/inactive-skills/`.
 
 ---
 
@@ -60,21 +72,23 @@ Run via `.\setup.ps1 -Command <cmd>`, `./setup.sh <cmd>`, `npm run <cmd>`, or `n
 | `repair` | Force clean rebuild and recovery from partial/broken state |
 | `uninstall` | Removes **only** local installer-managed build/data/logs/state artifacts (preserves user `.env`/`servers.local.json` and **never** deletes remote Cloudflare resources) |
 | `cloudflare` | Standalone Cloudflare Cloud Worker bootstrap (`--dry-run`, `--worker-name`, `--bridge-url`, or explicit guarded `--confirm-delete <workerName>`) |
-| `isolate` | Unified host context isolation (`--action audit\|apply\|restore`): extracts host MCPs into Code Mode (4-tool surface) and offloads host skills into CapWiki cold storage so both are removed from the LLM context window and served on demand inside Code Mode |
+| `isolate` | Unified host context isolation (`--action audit\|apply\|restore`): extracts host MCPs into Code Mode (4-tool surface) and offloads **active** host skills into **inactive** CapWiki storage (`data/capwiki/inactive-skills/`) so both are removed from the LLM context window and served on demand via `mcp.capability_wiki` |
 
-### Zero-Bloat Context Isolation (MCPs -> Code Mode + Skills -> CapWiki)
+### Zero-Bloat Context Isolation (Active -> Inactive Skill Offloading + MCP Gateway)
+
+Skill offloading uses a strict two-state model: **active** skills remain in the host context window, while **inactive / offloaded** skills are moved to `data/capwiki/inactive-skills/` with SHA-256 backups and served on demand through `mcp.capability_wiki`.
 
 ```powershell
-# 1. Preview MCP tools & host skills to extract (zero changes)
+# 1. Preview MCP tools & active host skills to offload (zero changes)
 .\setup.ps1 -Command isolate -IsolateAction audit
 
-# 2. Extract & remove from host context window (SHA-256 backups + reversible manifest)
+# 2. Offload active skills -> data/capwiki/inactive-skills/ & route MCPs through Code Mode (SHA-256 backups + reversible manifest)
 .\setup.ps1 -Command isolate -IsolateAction apply -KeepSkills "using-superpowers,writing-plans"
 
 # Or run directly during initial bootstrap:
 .\setup.ps1 -IsolateContext
 
-# 3. Restore original host MCP configs & skill directories byte-for-byte
+# 3. Restore original host MCP configs & active skill directories byte-for-byte
 .\setup.ps1 -Command isolate -IsolateAction restore
 ```
 

@@ -6,6 +6,7 @@
     .\setup.ps1 -Command doctor
     .\setup.ps1 -Mode hybrid -WorkerName my-codemode-worker -BridgeUrl https://bridge.yourdomain.dev
     .\setup.ps1 -Command register-hosts
+    .\setup.ps1 -CapWikiMode auto
     .\setup.ps1 -Resume
 #>
 [CmdletBinding()]
@@ -15,6 +16,9 @@ param(
 
     [ValidateSet("local", "cloud", "hybrid")]
     [string]$Mode = "local",
+
+    [ValidateSet("", "auto", "python", "native", "external")]
+    [string]$CapWikiMode = "",
 
     [ValidateSet("audit", "apply", "restore")]
     [string]$IsolateAction = "audit",
@@ -107,6 +111,8 @@ if ($Resume) { $nodeArgs += "--resume" }
 if ($DryRun) { $nodeArgs += "--dry-run" }
 if ($NonInteractive) { $nodeArgs += "--non-interactive" }
 if ($Json) { $nodeArgs += "--json" }
+
+if ($CapWikiMode) { $env:CODEMODE_CAPWIKI_MODE = $CapWikiMode }
 
 & node @nodeArgs
 exit $LASTEXITCODE
