@@ -110,6 +110,24 @@ if (
   });
 }
 
+// Re-exec under tsx once node_modules is installed so TypeScript parameter properties
+// in core runtime modules (e.g. workerd-host.ts) load cleanly under Node 24.
+if (
+  process.env.CODEMODE_SETUP_TSX_REEXEC !== "1" &&
+  fs.existsSync(path.join(repoRoot, "node_modules", "tsx"))
+) {
+  try {
+    execFileSync(process.execPath, ["--import", "tsx", fileURLToPath(import.meta.url), ...argv], {
+      cwd: repoRoot,
+      stdio: "inherit",
+      env: { ...process.env, CODEMODE_SETUP_TSX_REEXEC: "1" },
+    });
+    process.exit(0);
+  } catch (err) {
+    process.exit(typeof err?.status === "number" ? err.status : 1);
+  }
+}
+
 const { runLifecycle } = await import("../src/bootstrap/orchestrator.ts");
 
 const enableRaw = getFlag("--enable");
