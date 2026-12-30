@@ -15,6 +15,16 @@ import {
 } from "./config-manager.ts";
 import { runDoctor } from "./doctor.ts";
 import { enableOptionalIntegrations } from "./mcp-integrations.ts";
+import {
+  applyHostContextIsolation,
+  auditHostClientExposure,
+  restoreHostContextIsolation,
+} from "../isolation/host-isolation-manager.ts";
+import {
+  applySkillContextIsolation,
+  auditSkillContextIsolation,
+  restoreSkillContextIsolation,
+} from "../isolation/skill-isolation-manager.ts";
 import { NativeCapWikiStore } from "../native/capwiki/skill-store.ts";
 import { runPreflight } from "./preflight.ts";
 import {
@@ -36,7 +46,8 @@ export type LifecycleCommand =
   | "update"
   | "repair"
   | "uninstall"
-  | "cloudflare";
+  | "cloudflare"
+  | "isolate";
 
 export interface OrchestratorOptions {
   repoRoot: string;
@@ -53,6 +64,13 @@ export interface OrchestratorOptions {
   workerName?: string;
   bridgeUrl?: string;
   accountId?: string;
+  isolateContext?: boolean;
+  isolateAction?: "audit" | "apply" | "restore";
+  geminiDir?: string;
+  keepDirectServers?: string[];
+  skillSourceDirs?: string[];
+  coldSkillsDir?: string;
+  keepSkills?: string[];
   runShell?: (cmd: string, args: string[], cwd: string) => Promise<{ ok: boolean; output: string }>;
 }
 
@@ -102,6 +120,82 @@ export async function runLifecycle(opts: OrchestratorOptions): Promise<{
         ? `${opts.command} passed (${report.summary.passed} checks ok, ${report.summary.warnings} warnings).`
         : `${opts.command} failed (${report.summary.failed} critical failures).`,
       details: report as unknown as Record<string, unknown>,
+    };
+  }
+
+  if (opts.command === "isolate") {
+    const action = opts.isolateAction ?? "audit";
+    const stateDir = path.join(repoRoot, ".codemode-backups", "host-isolation");
+    const hasGemini = opts.geminiDir
+      ? fs.existsSync(path.join(opts.geminiDir, "config", "mcp_config.json"))
+      : fs.existsSync(path.join(process.env.USERPROFILE || process.env.HOME || "", ".gemini", "config", "mcp_config.json"));
+
+    if (action === "audit") {
+      const mcpAudit = hasGemini ? auditHostClientExposure({ geminiDir: opts.geminiDir }) : null;
+      const skillAudit = auditSkillContextIsolation({
+        repoRoot,
+        sourceDirs: opts.skillSourceDirs,
+        coldSkillsDir: opts.coldSkillsDir,
+        keepSkills: opts.keepSkills,
+      });
+      return {
+        ok: true,
+        command: "isolate",
+        summary: `Context isolation audit: ${mcpAudit ? `${mcpAudit.exposedServersCount} active host MCPs` : "no host mcp_config.json"} + ${skillAudit.offloadCandidates.length} host skill(s) ready to offload to CapWiki (~${skillAudit.estimatedPromptTokensSaved} prompt tokens saved).`,
+        details: { action, mcpAudit, skillAudit },
+      };
+    }
+
+    if (action === "restore") {
+      const mcpRestore = hasGemini
+        ? restoreHostContextIsolation({ geminiDir: opts.geminiDir, stateDir })
+        : { restoredFilesCount: 0 };
+      const skillRestore = restoreSkillContextIsolation(repoRoot);
+      return {
+        ok: true,
+        command: "isolate",
+        summary: `Restored host context: ${mcpRestore.restoredFilesCount} MCP config file(s), ${skillRestore.restoredCount} skill(s).`,
+        details: { action, mcpRestore, skillRestore },
+      };
+    }
+
+    // action === "apply"
+    if (opts.dryRun) {
+      const mcpAudit = hasGemini ? auditHostClientExposure({ geminiDir: opts.geminiDir }) : null;
+      const skillAudit = auditSkillContextIsolation({
+        repoRoot,
+        sourceDirs: opts.skillSourceDirs,
+        coldSkillsDir: opts.coldSkillsDir,
+        keepSkills: opts.keepSkills,
+      });
+      return {
+        ok: true,
+        command: "isolate",
+        summary: "Context isolation dry-run: would isolate host MCPs into Code Mode (4-tool surface) and offload non-pinned skills into CapWiki cold storage.",
+        details: { dryRun: true, action, mcpAudit, skillAudit },
+      };
+    }
+
+    const mcpApplied = hasGemini
+      ? applyHostContextIsolation({
+          geminiDir: opts.geminiDir,
+          stateDir,
+          gatewayRepoRoot: repoRoot,
+          directPassthroughServers: opts.keepDirectServers,
+        })
+      : null;
+    const skillApplied = applySkillContextIsolation({
+      repoRoot,
+      sourceDirs: opts.skillSourceDirs,
+      coldSkillsDir: opts.coldSkillsDir,
+      keepSkills: opts.keepSkills,
+    });
+
+    return {
+      ok: true,
+      command: "isolate",
+      summary: `Unified context isolation applied: MCP host exposure ${mcpApplied ? `${mcpApplied.before.exposedServersCount} -> ${mcpApplied.after.exposedServersCount} server(s)` : "not present"}; ${skillApplied.movedCount} skill(s) moved out of host context into CapWiki.`,
+      details: { action, mcpApplied, skillApplied },
     };
   }
 
@@ -368,6 +462,35 @@ export async function runLifecycle(opts: OrchestratorOptions): Promise<{
     } else {
       recordStep(repoRoot, state, "cloudflare", "skipped", {
         message: "Local Mode active: Cloudflare workerd runs locally via Miniflare v5 (no cloud account required).",
+      });
+    }
+  }
+
+  // Step 5.5: Optional Unified Host Context Isolation (MCP -> Code Mode, Skills -> CapWiki)
+  if (!shouldSkip("context-isolation")) {
+    if (opts.isolateContext && !opts.dryRun) {
+      const isoRes = await runLifecycle({
+        ...opts,
+        command: "isolate",
+        isolateAction: "apply",
+      });
+      if (!isoRes.ok) {
+        recordStep(repoRoot, state, "context-isolation", "failed", { error: isoRes.summary });
+        return {
+          ok: false,
+          command: opts.command,
+          summary: `Context isolation failed: ${isoRes.summary}`,
+          details: { isolation: isoRes, state },
+        };
+      }
+      recordStep(repoRoot, state, "context-isolation", "completed", {
+        message: isoRes.summary,
+      });
+    } else {
+      recordStep(repoRoot, state, "context-isolation", "skipped", {
+        message: opts.isolateContext
+          ? "dry-run: would isolate host MCPs into Code Mode and offload host skills into CapWiki."
+          : "Host context isolation not requested (pass --isolate-context or run `isolate --apply` to remove MCPs & skills from host context window).",
       });
     }
   }

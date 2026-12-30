@@ -14,6 +14,7 @@ const LIFECYCLE_COMMANDS = new Set([
   "repair",
   "uninstall",
   "cloudflare",
+  "isolate",
 ]);
 
 const args = process.argv.slice(2);

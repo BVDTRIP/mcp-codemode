@@ -60,6 +60,23 @@ Run via `.\setup.ps1 -Command <cmd>`, `./setup.sh <cmd>`, `npm run <cmd>`, or `n
 | `repair` | Force clean rebuild and recovery from partial/broken state |
 | `uninstall` | Removes **only** local installer-managed build/data/logs/state artifacts (preserves user `.env`/`servers.local.json` and **never** deletes remote Cloudflare resources) |
 | `cloudflare` | Standalone Cloudflare Cloud Worker bootstrap (`--dry-run`, `--worker-name`, `--bridge-url`, or explicit guarded `--confirm-delete <workerName>`) |
+| `isolate` | Unified host context isolation (`--action audit\|apply\|restore`): extracts host MCPs into Code Mode (4-tool surface) and offloads host skills into CapWiki cold storage so both are removed from the LLM context window and served on demand inside Code Mode |
+
+### Zero-Bloat Context Isolation (MCPs -> Code Mode + Skills -> CapWiki)
+
+```powershell
+# 1. Preview MCP tools & host skills to extract (zero changes)
+.\setup.ps1 -Command isolate -IsolateAction audit
+
+# 2. Extract & remove from host context window (SHA-256 backups + reversible manifest)
+.\setup.ps1 -Command isolate -IsolateAction apply -KeepSkills "using-superpowers,writing-plans"
+
+# Or run directly during initial bootstrap:
+.\setup.ps1 -IsolateContext
+
+# 3. Restore original host MCP configs & skill directories byte-for-byte
+.\setup.ps1 -Command isolate -IsolateAction restore
+```
 
 ---
 

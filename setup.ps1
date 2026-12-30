@@ -9,11 +9,14 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet("setup", "verify", "doctor", "update", "repair", "uninstall", "cloudflare")]
+    [ValidateSet("setup", "verify", "doctor", "update", "repair", "uninstall", "cloudflare", "isolate")]
     [string]$Command = "setup",
 
     [ValidateSet("local", "cloud")]
     [string]$Mode = "local",
+
+    [ValidateSet("audit", "apply", "restore")]
+    [string]$IsolateAction = "audit",
 
     [string]$Profile = "",
     [string]$Enable = "",
@@ -21,7 +24,13 @@ param(
     [string]$BridgeUrl = "",
     [string]$AccountId = "",
     [string]$ConfirmDelete = "",
+    [string]$KeepDirect = "",
+    [string]$KeepSkills = "",
+    [string]$GeminiDir = "",
+    [string]$SkillSourceDirs = "",
+    [string]$ColdSkillsDir = "",
 
+    [switch]$IsolateContext,
     [switch]$Resume,
     [switch]$DryRun,
     [switch]$NonInteractive,
@@ -71,6 +80,13 @@ if ($WorkerName) { $nodeArgs += @("--worker-name", $WorkerName) }
 if ($BridgeUrl) { $nodeArgs += @("--bridge-url", $BridgeUrl) }
 if ($AccountId) { $nodeArgs += @("--account-id", $AccountId) }
 if ($ConfirmDelete) { $nodeArgs += @("--confirm-delete", $ConfirmDelete) }
+if ($Command -eq "isolate") { $nodeArgs += @("--action", $IsolateAction) }
+if ($IsolateContext) { $nodeArgs += "--isolate-context" }
+if ($KeepDirect) { $nodeArgs += @("--keep-direct", $KeepDirect) }
+if ($KeepSkills) { $nodeArgs += @("--keep-skills", $KeepSkills) }
+if ($GeminiDir) { $nodeArgs += @("--gemini-dir", $GeminiDir) }
+if ($SkillSourceDirs) { $nodeArgs += @("--skill-source-dirs", $SkillSourceDirs) }
+if ($ColdSkillsDir) { $nodeArgs += @("--cold-skills-dir", $ColdSkillsDir) }
 if ($Resume) { $nodeArgs += "--resume" }
 if ($DryRun) { $nodeArgs += "--dry-run" }
 if ($NonInteractive) { $nodeArgs += "--non-interactive" }

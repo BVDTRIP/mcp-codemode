@@ -31,6 +31,7 @@ const validCommands = new Set([
   "repair",
   "uninstall",
   "cloudflare",
+  "isolate",
 ]);
 
 let command = "setup";
@@ -67,11 +68,19 @@ Commands:
   repair       Force clean rebuild and re-verify
   uninstall    Remove only local installer-managed build/data/logs/state
   cloudflare   Provision or verify optional Cloudflare Cloud Worker
+  isolate      Unified host context isolation: route MCPs -> Code Mode & offload skills -> CapWiki
 
 Options:
   --mode <local|cloud>             Deployment mode (default: local)
   --profile <name>                 Active MCP profile (default: core)
   --enable <id1,id2>               Enable optional MCP integrations from catalog
+  --isolate-context                During setup, also extract host MCPs -> Code Mode & host skills -> CapWiki
+  --action <audit|apply|restore>   Action for `isolate` command (default: audit)
+  --keep-direct <id1,id2>          MCP servers to keep directly exposed in host context
+  --keep-skills <s1,s2>            Host skills to keep pinned in host context
+  --gemini-dir <path>              Custom ~/.gemini directory for MCP isolation
+  --skill-source-dirs <p1,p2>      Host skill directories to extract into CapWiki cold storage
+  --cold-skills-dir <path>         Target CapWiki cold skills directory
   --resume                         Resume from last checkpoint in .codemode-setup-state.json
   --dry-run                        Preview actions without modifying files or remote resources
   --non-interactive                Never prompt; fail fast if user input is needed
@@ -130,13 +139,16 @@ if (
 
 const { runLifecycle } = await import("../src/bootstrap/orchestrator.ts");
 
-const enableRaw = getFlag("--enable");
-const enableIntegrations = enableRaw
-  ? enableRaw
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean)
-  : undefined;
+const splitCsv = (raw) =>
+  raw
+    ? raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : undefined;
+
+const enableIntegrations = splitCsv(getFlag("--enable"));
+const isolateActionRaw = getFlag("--action") ?? (hasFlag("--apply") ? "apply" : hasFlag("--restore") ? "restore" : "audit");
 
 const result = await runLifecycle({
   repoRoot,
@@ -153,6 +165,13 @@ const result = await runLifecycle({
   workerName: getFlag("--worker-name"),
   bridgeUrl: getFlag("--bridge-url"),
   accountId: getFlag("--account-id"),
+  isolateContext: hasFlag("--isolate-context"),
+  isolateAction: isolateActionRaw === "apply" || isolateActionRaw === "restore" ? isolateActionRaw : "audit",
+  geminiDir: getFlag("--gemini-dir"),
+  keepDirectServers: splitCsv(getFlag("--keep-direct")),
+  skillSourceDirs: splitCsv(getFlag("--skill-source-dirs")),
+  coldSkillsDir: getFlag("--cold-skills-dir"),
+  keepSkills: splitCsv(getFlag("--keep-skills")),
 });
 
 if (jsonOutput) {
