@@ -90,7 +90,31 @@ Run via `.\setup.ps1 -Command <cmd>`, `./setup.sh <cmd>`, `npm run <cmd>`, or `n
 
 ---
 
+## Execution Modes (`local` | `cloud` | `hybrid`)
+
+| Mode | Runtime Sandbox | Host Loopback Bridge | Cloudflare Account Required? |
+|---|---|---|---|
+| **`local`** (default) | Local Miniflare v5 `workerd` (`globalOutbound: null`) | Ephemeral per-session token (`127.0.0.1`) | **No** |
+| **`cloud`** | Remote Cloudflare Worker (`RemoteWorkerCodeModeHost`) | None (stateless remote Worker) | Yes (Wrangler + `workers.dev`) |
+| **`hybrid`** | Remote Cloudflare Worker (`RemoteWorkerCodeModeHost`) | Shared `.codemode-bridge.secret` (`0600`) via HTTPS Tunnel | Yes (Wrangler + HTTPS Tunnel) |
+
+---
+
 ## Registering in an MCP Host (Antigravity, Claude Desktop, Cursor, Codex)
+
+### Automatic Registration (Recommended — with SHA-256 Backup & Rollback)
+
+```powershell
+# Detect and register Code Mode across Antigravity/Gemini, Codex, Claude Desktop, and Cursor
+.\setup.ps1 -Command register-hosts
+# Or during initial setup:
+.\setup.ps1 -RegisterHosts
+
+# Rollback to exact pre-registration configs anytime
+.\setup.ps1 -Command register-hosts -RollbackHosts
+```
+
+### Manual Configuration
 
 Point your MCP client to the STDIO gateway entrypoint:
 
@@ -109,6 +133,7 @@ Point your MCP client to the STDIO gateway entrypoint:
 
 ## Documentation
 
+- [Changelog](CHANGELOG.md)
 - [Cloudflare Provisioning & Least-Privilege Guide](docs/CLOUDFLARE_SETUP.md)
 - [Migration from Existing Local Install](docs/MIGRATION.md)
 - [Security Policy](SECURITY.md)
