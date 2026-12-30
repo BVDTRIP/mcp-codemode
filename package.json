@@ -1,0 +1,43 @@
+{
+  "name": "mcp-codemode-foundation",
+  "version": "1.0.0",
+  "private": false,
+  "description": "Self-setup MCP Infrastructure Layer & Cloudflare workerd Code Mode Gateway",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "bin": {
+    "mcp-codemode": "./bin/mcp-codemode.mjs"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs setup",
+    "verify": "node scripts/setup.mjs verify",
+    "doctor": "node scripts/setup.mjs doctor",
+    "update": "node scripts/setup.mjs update",
+    "repair": "node scripts/setup.mjs repair",
+    "uninstall:local": "node scripts/setup.mjs uninstall",
+    "cf:bootstrap": "node scripts/setup.mjs cloudflare",
+    "build:worker": "node scripts/build-worker.mjs",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:bootstrap": "node --import tsx --test tests/bootstrap-lifecycle.test.ts tests/cloudflare-bootstrap.test.ts tests/capwiki-native.test.ts tests/security-hygiene.test.ts",
+    "typecheck": "tsc --noEmit",
+    "audit:security": "node scripts/security-audit.mjs"
+  },
+  "dependencies": {
+    "@cloudflare/codemode": "^0.5.11",
+    "@iarna/toml": "^2.2.5",
+    "@modelcontextprotocol/sdk": "^1.25.0",
+    "acorn": "^8.19.2",
+    "ajv": "^8.17.0",
+    "esbuild": "^0.25.0",
+    "miniflare": "^5.20261217.1",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0"
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "name": "ambiguous-plugin",
+  "version": "1.1.0",
+  "mcpServers": "./.mcp.json"
+}

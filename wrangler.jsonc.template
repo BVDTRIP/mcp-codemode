@@ -1,0 +1,21 @@
+// Cloudflare Workers configuration template for Code Mode Orchestrator
+// Generated local config (`wrangler.local.jsonc`) is gitignored.
+// Local Mode (default) uses Miniflare v5 directly and does NOT require this file.
+// Cloud / Hybrid Mode uses this template with `wrangler deploy`.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "__CODEMODE_WORKER_NAME__",
+  "main": "dist/codemode-worker.mjs",
+  "compatibility_date": "2025-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "worker_loaders": [
+    {
+      "binding": "LOADER"
+    }
+  ],
+  "vars": {
+    "BRIDGE_URL": "__CODEMODE_BRIDGE_URL__"
+  }
+  // Secrets (NEVER place in this file; provisioned via `wrangler secret put`):
+  // - BRIDGE_TOKEN (256-bit Bearer token authenticating Worker -> Host RPC bridge)
+}

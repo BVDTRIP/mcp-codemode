@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "plugin-server": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/server.js"],
+      "env": { "PLUGIN_MODE": "fixture" },
+      "env_vars": ["PLUGIN_SHARED"],
+      "enabled_tools": ["plugin_read"]
+    }
+  }
+}

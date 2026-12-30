@@ -1,0 +1,21 @@
+{
+  "defaultAction": "allow",
+  "defaultRateLimitPerMin": 90,
+  "serverPolicies": {
+    "computer_use": "require_confirmation",
+    "higgsfield": "require_confirmation"
+  },
+  "toolPatternPolicies": [
+    {
+      "pattern": "(^|_)(delete|remove|drop|destroy|purge|kill_all|merge_pull_request|push_files|create_or_update_file)(_|$)",
+      "action": "require_confirmation",
+      "reason": "Destructive or external state-mutating operation requires explicit operator confirmation"
+    },
+    {
+      "pattern": "^__denied_test_tool$",
+      "action": "deny",
+      "reason": "Explicitly denied capability"
+    }
+  ],
+  "toolOverrides": {}
+}

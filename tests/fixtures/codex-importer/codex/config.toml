@@ -1,0 +1,49 @@
+[mcp_servers.stdio-main]
+command = "node"
+args = ["server.js", "--api-key", "fixture-secret"]
+cwd = "${CODEX_HOME}/servers"
+env = { FIXTURE_MODE = "test", API_TOKEN = "${FIXTURE_TOKEN}" }
+env_vars = ["CODEX_HOME", "FIXTURE_TOKEN"]
+enabled_tools = ["read", "write"]
+disabled_tools = ["write"]
+startup_timeout_sec = 15
+tool_timeout_sec = 45
+
+[mcp_servers.http-main]
+url = "https://example.test/mcp?api_key=fixture-secret"
+bearer_token_env_var = "FIXTURE_BEARER"
+http_headers = { "X-Mode" = "test" }
+env_http_headers = { "X-Trace" = "FIXTURE_TRACE" }
+tool_timeout_sec = 10
+
+[mcp_servers.disabled-main]
+command = "node"
+args = ["disabled.js"]
+enabled = false
+
+[mcp_servers.remote-env]
+command = "node"
+args = ["remote.js"]
+environment_id = "remote"
+
+[mcp_servers.invalid-main]
+enabled = true
+
+[plugins."fixture-plugin@local"]
+enabled = true
+
+[plugins."inactive-plugin@local"]
+enabled = false
+
+[plugins."skills-only@local"]
+enabled = true
+
+[plugins."ambiguous-plugin@local"]
+enabled = true
+
+[plugins."inline-plugin@local"]
+enabled = true
+
+[profiles.work.mcp_servers.profile-only]
+command = "node"
+args = ["profile.js"]

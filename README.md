@@ -1,0 +1,98 @@
+# Code Mode Foundation (`mcp-codemode`)
+
+Self-setup MCP Infrastructure Layer & **Cloudflare `workerd` Code Mode** Gateway.
+
+Collapse dozens of MCP servers and thousands of tool schemas down to **strictly 4 eager MCP tools** (`search_capabilities`, `get_capability_details`, `execute`, `get_execution_status`), while executing multi-tool TypeScript/JavaScript compositions inside an isolated Cloudflare `workerd` V8 sandbox (`DynamicWorkerExecutor` with `globalOutbound: null`).
+
+---
+
+## Quick Start (Clean Machine)
+
+### Prerequisites
+- **Node.js `>= 24.0.0`** (uses built-in `node:sqlite` WAL registry; `setup.ps1` can guide installation via `winget` on Windows).
+- **Cloudflare account:** **Not required** for Local Mode (default). Optional only for Cloud/Hybrid Workers deployment.
+
+### Windows (PowerShell 5.1+)
+```powershell
+git clone <your-repo-url> mcp-codemode
+cd mcp-codemode
+.\setup.ps1
+```
+
+### macOS / Linux
+```sh
+git clone <your-repo-url> mcp-codemode
+cd mcp-codemode
+chmod +x setup.sh
+./setup.sh
+```
+
+What the installer does automatically:
+1. **Preflight:** verifies Node `>=24`, `npm`, write permissions, and detects any existing installation.
+2. **Dependencies:** runs `npm ci` (skipped idempotently if already installed).
+3. **Configuration & Native CapWiki:** initializes `.env` (from `.env.example`) and `config/servers.local.json` (from `config/servers.example.json`) without ever overwriting existing customizations, and indexes bundled + configured `SKILL.md` directories via the built-in native **CapWiki (`capability-wiki`)** provider (`src/native/capwiki/`).
+4. **Build:** bundles the Cloudflare Worker (`dist/codemode-worker.mjs`) via `esbuild`.
+5. **Cloudflare (optional):** in `--mode local` (default), runs `workerd` locally via Miniflare v5 with zero cloud setup; in `--mode cloud`, guides Wrangler authentication, generates `wrangler.local.jsonc`, provisions `BRIDGE_TOKEN`, deploys, and verifies `/health`.
+6. **Verify:** executes `doctor` including live SQLite registry discovery, `workerd` sandbox execution, and a live **CapWiki <-> Code Mode** bridge call (`mcp.capability_wiki.search_skills` + `load_skill` inside `workerd`).
+
+---
+
+## Native CapWiki <-> Code Mode Integration
+
+CapWiki (`capability-wiki`) is built natively in-process alongside `codeops` (zero Python dependency required in default `CODEMODE_CAPWIKI_MODE=native`):
+
+- **Tools exposed through Code Mode:** `search_skills` (single or multi-domain `queries`), `plan_skill_discovery`, `load_skill`, `read_skill`, `get_skill_metadata`, `list_skills`.
+- **Skill roots:** configured via `CODEMODE_CAPWIKI_SKILL_DIRS` (defaults to `skills/`, pre-populated with starter skills for Code Mode, Cloudflare Workers, and security hardening).
+- **External CapWiki override:** set `CODEMODE_CAPWIKI_MODE=external` in `.env` if you prefer bridging an external `capability-wiki` MCP server.
+
+---
+
+## Lifecycle Commands
+
+Run via `.\setup.ps1 -Command <cmd>`, `./setup.sh <cmd>`, `npm run <cmd>`, or `node bin/mcp-codemode.mjs <cmd>`:
+
+| Command | Description |
+|---|---|
+| `setup` | Full idempotent bootstrap (`--mode local\|cloud`, `--profile <name>`, `--enable context7`, `--resume`, `--dry-run`, `--non-interactive`, `--json`) |
+| `verify` | End-to-end verification (runtime, config, worker bundle, SQLite discovery, live `workerd` execution) |
+| `doctor` | Full diagnostic report with remediation hints |
+| `update` | Reinstall dependencies, rebuild worker bundle, and re-verify |
+| `repair` | Force clean rebuild and recovery from partial/broken state |
+| `uninstall` | Removes **only** local installer-managed build/data/logs/state artifacts (preserves user `.env`/`servers.local.json` and **never** deletes remote Cloudflare resources) |
+| `cloudflare` | Standalone Cloudflare Cloud Worker bootstrap (`--dry-run`, `--worker-name`, `--bridge-url`, or explicit guarded `--confirm-delete <workerName>`) |
+
+---
+
+## Configuration Layering
+
+| Layer | Files | Tracked in Git? | Purpose |
+|---|---|---|---|
+| **Shared Templates** | `.env.example`, `config/servers.example.json`, `config/policies.json`, `config/mcp-integrations.catalog.json`, `wrangler.jsonc.template` | Yes | Portable defaults, schemas, built-in `codeops` provider |
+| **Local Overrides** | `.env`, `config/servers.local.json`, `config/policies.local.json`, `wrangler.local.jsonc` | **No** (`.gitignore`) | Machine paths, active profile, custom MCP servers, account ID |
+| **Secrets** | `wrangler secret put BRIDGE_TOKEN`, host env vars (`CLOUDFLARE_API_TOKEN`, `GITHUB_PERSONAL_ACCESS_TOKEN`) | **Never** | Tokens and credentials (redacted from logs & errors automatically) |
+
+---
+
+## Registering in an MCP Host (Antigravity, Claude Desktop, Cursor, Codex)
+
+Point your MCP client to the STDIO gateway entrypoint:
+
+```json
+{
+  "mcpServers": {
+    "codemode": {
+      "command": "node",
+      "args": ["/absolute/path/to/mcp-codemode/bin/mcp-codemode.mjs", "mcp"]
+    }
+  }
+}
+```
+
+---
+
+## Documentation
+
+- [Cloudflare Provisioning & Least-Privilege Guide](docs/CLOUDFLARE_SETUP.md)
+- [Migration from Existing Local Install](docs/MIGRATION.md)
+- [Security Policy](SECURITY.md)
+- [Contributing](CONTRIBUTING.md)

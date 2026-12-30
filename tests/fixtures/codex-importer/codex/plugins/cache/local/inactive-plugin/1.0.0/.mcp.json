@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "inactive-server": { "command": "node", "args": ["inactive.js"] }
+  }
+}

@@ -1,0 +1,26 @@
+# Dependencies & build output
+node_modules/
+dist/
+
+# Runtime state, databases, logs, and temporary files
+data/
+logs/
+backups/
+.superpowers/
+.pytest_cache/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+
+# Local secrets & machine-specific configuration (NEVER commit)
+.env
+.env.local
+.env.*.local
+config/servers.local.json
+config/policies.local.json
+wrangler.local.jsonc
+wrangler.toml
+.dev.vars
+.codemode-setup-state.json
+.codemode-backups/

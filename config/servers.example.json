@@ -1,0 +1,67 @@
+{
+  "activeProfile": "core",
+  "profiles": {
+    "core": {
+      "description": "Zero-dependency built-in Code Mode profile (native codeops + native capability-wiki + Cloudflare workerd sandbox). Works out of the box on any clean machine.",
+      "enabledServers": [
+        "codeops",
+        "capability-wiki"
+      ]
+    },
+    "pilot": {
+      "description": "Core profile plus optional public Streamable HTTP documentation MCP (Context7).",
+      "enabledServers": [
+        "codeops",
+        "capability-wiki",
+        "context7"
+      ]
+    },
+    "extended": {
+      "description": "Extensible profile for adding your own local STDIO or remote HTTP MCP servers via config/servers.local.json.",
+      "enabledServers": [
+        "codeops",
+        "capability-wiki",
+        "context7"
+      ]
+    }
+  },
+  "serverEnrichments": {
+    "capability-wiki": {
+      "category": "knowledge-and-docs",
+      "tags": [
+        "skills",
+        "capwiki",
+        "discovery",
+        "planning"
+      ],
+      "timeoutMs": 30000,
+      "defaultRiskClass": "read_only"
+    },
+    "codeops": {
+      "category": "workspace",
+      "tags": [
+        "workspace",
+        "search",
+        "outline",
+        "slices",
+        "edits",
+        "checks",
+        "snapshot"
+      ],
+      "timeoutMs": 150000,
+      "defaultRiskClass": "read_only"
+    },
+    "context7": {
+      "category": "documentation",
+      "tags": [
+        "docs",
+        "sdk",
+        "api",
+        "libraries"
+      ],
+      "timeoutMs": 30000,
+      "defaultRiskClass": "read_only"
+    }
+  },
+  "customServers": {}
+}

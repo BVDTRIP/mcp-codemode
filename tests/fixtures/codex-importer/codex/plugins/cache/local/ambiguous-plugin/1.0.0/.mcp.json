@@ -1,0 +1,3 @@
+{
+  "mcpServers": { "ambiguous-server": { "command": "node", "args": ["one.js"] } }
+}

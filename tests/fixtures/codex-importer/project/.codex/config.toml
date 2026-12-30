@@ -1,0 +1,3 @@
+[mcp_servers.project-only]
+command = "node"
+args = ["project.js"]

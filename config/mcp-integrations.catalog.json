@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "1.0.0",
+  "integrations": [
+    {
+      "id": "codeops",
+      "name": "Native CodeOps Provider",
+      "tier": "core",
+      "transport": "native",
+      "required": true,
+      "auth": "none",
+      "platforms": ["win32", "darwin", "linux"],
+      "description": "Built-in in-process workspace search, quick outline, slice reader, atomic multi-file edits, checks runner, and workspace snapshot.",
+      "install": {
+        "strategy": "builtin"
+      }
+    },
+    {
+      "id": "capability-wiki",
+      "name": "Native Capability Wiki (CapWiki)",
+      "tier": "core",
+      "transport": "native",
+      "required": true,
+      "auth": "none",
+      "platforms": ["win32", "darwin", "linux"],
+      "description": "Built-in in-process skill discovery, planning gate, and SKILL.md loader natively communicating with Code Mode and workerd.",
+      "install": {
+        "strategy": "builtin"
+      }
+    },
+    {
+      "id": "context7",
+      "name": "Context7 Documentation MCP",
+      "tier": "optional",
+      "transport": "streamable-http",
+      "required": false,
+      "auth": "none",
+      "platforms": ["win32", "darwin", "linux"],
+      "description": "Up-to-date library and SDK documentation via remote Streamable HTTP MCP endpoint.",
+      "config": {
+        "transport": "streamable-http",
+        "url": "https://mcp.context7.com/mcp"
+      },
+      "install": {
+        "strategy": "remote-http"
+      }
+    },
+    {
+      "id": "github",
+      "name": "GitHub Official MCP",
+      "tier": "optional",
+      "transport": "stdio",
+      "required": false,
+      "auth": "env:GITHUB_PERSONAL_ACCESS_TOKEN",
+      "platforms": ["win32", "darwin", "linux"],
+      "description": "GitHub repository, issue, and PR automation (requires GITHUB_PERSONAL_ACCESS_TOKEN with least-privilege repo scopes).",
+      "config": {
+        "transport": "stdio",
+        "command": "npx",
+        "args": ["-y", "@modelcontextprotocol/server-github"],
+        "inheritEnv": ["GITHUB_PERSONAL_ACCESS_TOKEN"]
+      },
+      "install": {
+        "strategy": "npx-on-demand"
+      }
+    },
+    {
+      "id": "filesystem",
+      "name": "MCP Reference Filesystem Server",
+      "tier": "optional",
+      "transport": "stdio",
+      "required": false,
+      "auth": "none",
+      "platforms": ["win32", "darwin", "linux"],
+      "description": "Scoped filesystem access via @modelcontextprotocol/server-filesystem (optional; native codeops already covers workspace operations).",
+      "config": {
+        "transport": "stdio",
+        "command": "npx",
+        "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]
+      },
+      "install": {
+        "strategy": "npx-on-demand"
+      }
+    }
+  ]
+}

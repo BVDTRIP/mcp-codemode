@@ -1,0 +1,162 @@
+#!/usr/bin/env node
+/**
+ * Code Mode Self-Setup Entrypoint (Zero external dependencies before npm ci).
+ * Runs natively on Node.js >= 24.0.0.
+ */
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, "..");
+
+const nodeMajor = Number.parseInt(process.versions.node.split(".")[0] ?? "0", 10);
+if (nodeMajor < 24) {
+  console.error(
+    `[codemode-setup] ERROR: Node.js >= 24.0.0 is required (found v${process.versions.node}).`,
+  );
+  console.error(
+    "Install Node.js 24+: https://nodejs.org/ (Windows: winget install OpenJS.NodeJS.LTS)",
+  );
+  process.exit(1);
+}
+
+const argv = process.argv.slice(2);
+const validCommands = new Set([
+  "setup",
+  "verify",
+  "doctor",
+  "update",
+  "repair",
+  "uninstall",
+  "cloudflare",
+]);
+
+let command = "setup";
+let flagArgs = argv;
+if (argv[0] && validCommands.has(argv[0])) {
+  command = argv[0];
+  flagArgs = argv.slice(1);
+}
+
+function hasFlag(name) {
+  return flagArgs.includes(name);
+}
+
+function getFlag(name) {
+  const idx = flagArgs.indexOf(name);
+  if (idx >= 0 && idx + 1 < flagArgs.length) {
+    return flagArgs[idx + 1];
+  }
+  const prefixed = flagArgs.find((a) => a.startsWith(`${name}=`));
+  return prefixed ? prefixed.slice(name.length + 1) : undefined;
+}
+
+if (hasFlag("--help") || hasFlag("-h")) {
+  console.log(`Code Mode Self-Setup & Lifecycle CLI
+
+Usage:
+  node scripts/setup.mjs [command] [options]
+
+Commands:
+  setup        Full idempotent bootstrap (default)
+  verify       Run full health & workerd sandbox verification
+  doctor       Diagnose runtime, config, build, MCP, and Cloudflare status
+  update       Reinstall dependencies, rebuild worker, and re-verify
+  repair       Force clean rebuild and re-verify
+  uninstall    Remove only local installer-managed build/data/logs/state
+  cloudflare   Provision or verify optional Cloudflare Cloud Worker
+
+Options:
+  --mode <local|cloud>             Deployment mode (default: local)
+  --profile <name>                 Active MCP profile (default: core)
+  --enable <id1,id2>               Enable optional MCP integrations from catalog
+  --resume                         Resume from last checkpoint in .codemode-setup-state.json
+  --dry-run                        Preview actions without modifying files or remote resources
+  --non-interactive                Never prompt; fail fast if user input is needed
+  --json                           Emit machine-readable JSON output
+  --worker-name <name>             Cloudflare Worker name (cloud mode)
+  --bridge-url <url>               Cloudflare Tunnel bridge URL (hybrid cloud mode)
+  --account-id <id>                Cloudflare Account ID override
+  --confirm-delete <workerName>    Explicit confirmation for remote Cloudflare Worker deletion
+`);
+  process.exit(0);
+}
+
+const dryRun = hasFlag("--dry-run");
+const jsonOutput = hasFlag("--json");
+const skipInstall = hasFlag("--skip-install");
+
+// Bootstrap npm dependencies BEFORE importing TypeScript modules that may need node_modules
+const nodeModulesDir = path.join(repoRoot, "node_modules");
+if (
+  (command === "setup" || command === "repair" || command === "update") &&
+  !dryRun &&
+  !skipInstall &&
+  (!fs.existsSync(nodeModulesDir) || command === "repair" || command === "update")
+) {
+  if (!jsonOutput) {
+    console.log(`[codemode-setup] Installing npm dependencies in ${repoRoot}...`);
+  }
+  const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
+  const npmArgs = fs.existsSync(path.join(repoRoot, "package-lock.json"))
+    ? ["ci", "--no-audit", "--no-fund"]
+    : ["install", "--no-audit", "--no-fund"];
+  execFileSync(npmBin, npmArgs, {
+    cwd: repoRoot,
+    stdio: jsonOutput ? "pipe" : "inherit",
+    shell: process.platform === "win32",
+  });
+}
+
+const { runLifecycle } = await import("../src/bootstrap/orchestrator.ts");
+
+const enableRaw = getFlag("--enable");
+const enableIntegrations = enableRaw
+  ? enableRaw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+  : undefined;
+
+const result = await runLifecycle({
+  repoRoot,
+  command,
+  mode: getFlag("--mode") === "cloud" ? "cloud" : "local",
+  profile: getFlag("--profile"),
+  enableIntegrations,
+  resume: hasFlag("--resume"),
+  dryRun,
+  nonInteractive: hasFlag("--non-interactive"),
+  json: jsonOutput,
+  skipInstall: true, // Already handled above before dynamic import
+  confirmCloudflareDelete: getFlag("--confirm-delete"),
+  workerName: getFlag("--worker-name"),
+  bridgeUrl: getFlag("--bridge-url"),
+  accountId: getFlag("--account-id"),
+});
+
+if (jsonOutput) {
+  console.log(JSON.stringify(result, null, 2));
+} else {
+  const statusTag = result.ok ? "OK" : "FAIL";
+  console.log(`[codemode-setup] [${statusTag}] ${result.summary}`);
+  if (command === "doctor" || command === "verify") {
+    const checks = result.details?.checks ?? [];
+    for (const c of checks) {
+      const icon = c.ok ? "PASS" : c.severity === "critical" ? "FAIL" : "WARN";
+      console.log(`  [${icon}] ${c.id}: ${c.message}`);
+      if (!c.ok && c.remediation) {
+        console.log(`         -> ${c.remediation}`);
+      }
+    }
+  } else if (Array.isArray(result.details?.nextSteps) && result.ok) {
+    console.log("\nNext steps:");
+    for (const step of result.details.nextSteps) {
+      console.log(`  - ${step}`);
+    }
+  }
+}
+
+process.exit(result.ok ? 0 : 1);

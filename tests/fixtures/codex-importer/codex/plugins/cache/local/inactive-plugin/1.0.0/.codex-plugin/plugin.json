@@ -1,0 +1,5 @@
+{
+  "name": "inactive-plugin",
+  "version": "1.0.0",
+  "mcpServers": "./.mcp.json"
+}

@@ -1,0 +1,9 @@
+{
+  "directExceptions": [
+    {
+      "sourceClient": "codex",
+      "sourceServerId": "stdio-main",
+      "reason": "runtime fixture direct exception"
+    }
+  ]
+}

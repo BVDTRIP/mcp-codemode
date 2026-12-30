@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Build, Test & Security Audit (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Security & secret hygiene audit
+        run: npm run audit:security
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Build Cloudflare workerd Worker bundle
+        run: npm run build:worker
+
+      - name: Run bootstrap, Cloudflare & security tests (zero CF creds required)
+        run: npm run test:bootstrap
+
+      - name: Run core workerd & gateway tests
+        run: node --import tsx --test tests/codemode-workerd.test.ts tests/codeops-gateway-e2e.test.ts tests/execution.test.ts tests/discovery.test.ts tests/native-provider.test.ts
+
+      - name: Validate clean-room setup & doctor (Local Mode)
+        run: |
+          node scripts/setup.mjs setup --mode local --non-interactive --skip-install --json
+          node scripts/setup.mjs doctor --json
+
+      - name: Validate idempotency (second setup run)
+        run: node scripts/setup.mjs setup --mode local --non-interactive --skip-install --json

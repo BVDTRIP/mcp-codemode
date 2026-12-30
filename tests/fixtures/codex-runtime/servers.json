@@ -1,0 +1,8 @@
+{
+  "activeProfile": "test",
+  "profiles": {
+    "test": { "enabledServers": [] }
+  },
+  "serverEnrichments": {},
+  "customServers": []
+}
