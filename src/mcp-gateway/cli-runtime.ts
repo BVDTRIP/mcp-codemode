@@ -24,6 +24,9 @@ import { AgentTraceStore } from "../observability/trace-store.ts";
 import { extractSecretValuesFromConfig, redactText } from "../security/redactor.ts";
 import { startLoopbackBridge, type LoopbackBridgeHandle } from "../bridge/loopback-rpc-server.ts";
 import { WorkerdCodeModeHost } from "../worker/workerd-host.ts";
+import { RemoteWorkerCodeModeHost, type CodeModeExecutorHost } from "../worker/remote-worker-host.ts";
+import { readBridgeSecret } from "../security/bridge-secret.ts";
+import type { SetupMode } from "../bootstrap/types.ts";
 import {
   applyHostContextIsolation,
   auditHostClientExposure,
@@ -67,6 +70,11 @@ export interface GatewayRuntimeOptions {
   codexParityManifestPath?: string;
   includeNativeProviders?: boolean;
   warmUpWorkerd?: boolean;
+  executionMode?: SetupMode;
+  remoteWorkerUrl?: string;
+  remoteWorkerToken?: string;
+  bridgePort?: number;
+  repoRoot?: string;
 }
 
 export interface GatewayRuntime {
@@ -85,7 +93,7 @@ export interface GatewayRuntime {
   getActiveProfile: () => string;
   codexImportSummary?: CodexImportResult["summary"];
   codexImportSkipped?: boolean;
-  getWorkerdHost: () => Promise<WorkerdCodeModeHost>;
+  getWorkerdHost: () => Promise<CodeModeExecutorHost>;
   setDefaultWorkspaceCwd?: (cwd: string | undefined) => void;
   refreshLiveServers: (serverIds?: string[]) => Promise<Record<string, unknown>>;
   close: () => Promise<void>;
@@ -335,20 +343,74 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
     traceStore,
   });
 
+  const resolvedRepoRoot = opts.repoRoot ?? REPO_ROOT;
+  const rawExecMode = (opts.executionMode ?? process.env.CODEMODE_EXECUTION_MODE ?? "local")
+    .trim()
+    .toLowerCase();
+  const executionMode: SetupMode =
+    rawExecMode === "cloud" || rawExecMode === "hybrid" ? rawExecMode : "local";
+
   let bridge: LoopbackBridgeHandle | null = null;
-  let workerdHost: WorkerdCodeModeHost | null = null;
-  let workerdInstancePromise: Promise<WorkerdCodeModeHost> | null = null;
-  let workerdInitPromise: Promise<WorkerdCodeModeHost> | null = null;
+  let workerdHost: CodeModeExecutorHost | null = null;
+  let workerdInstancePromise: Promise<CodeModeExecutorHost> | null = null;
+  let workerdInitPromise: Promise<CodeModeExecutorHost> | null = null;
   let workerdWarmUpPromise: Promise<void> | null = null;
   let closed = false;
 
-  const ensureWorkerdHostInstance = async (): Promise<WorkerdCodeModeHost> => {
+  const ensureWorkerdHostInstance = async (): Promise<CodeModeExecutorHost> => {
     if (closed) {
       throw new Error("GatewayRuntime has been closed");
     }
     if (workerdHost) return workerdHost;
     if (workerdInstancePromise) return workerdInstancePromise;
     workerdInstancePromise = (async () => {
+      if (executionMode === "cloud" || executionMode === "hybrid") {
+        const remoteWorkerUrl =
+          opts.remoteWorkerUrl ?? process.env.CODEMODE_CF_WORKER_URL ?? "";
+        if (!remoteWorkerUrl.trim()) {
+          throw new Error(
+            `Execution mode '${executionMode}' requires CODEMODE_CF_WORKER_URL (or opts.remoteWorkerUrl). Run \`setup --mode ${executionMode}\` first.`,
+          );
+        }
+        const sharedToken =
+          opts.remoteWorkerToken ??
+          process.env.CODEMODE_CF_BRIDGE_TOKEN ??
+          readBridgeSecret(resolvedRepoRoot) ??
+          "";
+        if (!sharedToken.trim()) {
+          throw new Error(
+            `Execution mode '${executionMode}' requires a shared BRIDGE_TOKEN in .codemode-bridge.secret or CODEMODE_CF_BRIDGE_TOKEN.`,
+          );
+        }
+        if (executionMode === "hybrid" && !bridge) {
+          const bridgePort =
+            opts.bridgePort ??
+            (process.env.CODEMODE_BRIDGE_PORT ? Number(process.env.CODEMODE_BRIDGE_PORT) : 0);
+          bridge = await startLoopbackBridge({
+            router,
+            registry,
+            discovery,
+            bearerToken: sharedToken,
+            port: Number.isFinite(bridgePort) ? bridgePort : 0,
+          });
+          if (closed) {
+            const b = bridge;
+            bridge = null;
+            await b.close().catch(() => {});
+            throw new Error("GatewayRuntime has been closed");
+          }
+        }
+        if (!workerdHost) {
+          workerdHost = new RemoteWorkerCodeModeHost({
+            workerUrl: remoteWorkerUrl,
+            bearerToken: sharedToken,
+            mode: executionMode,
+            bridge: bridge ?? undefined,
+          });
+        }
+        return workerdHost;
+      }
+
       if (!bridge) {
         bridge = await startLoopbackBridge({ router, registry, discovery });
         if (closed) {
@@ -374,7 +436,7 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
     }
   };
 
-  const getWorkerdHost = async (): Promise<WorkerdCodeModeHost> => {
+  const getWorkerdHost = async (): Promise<CodeModeExecutorHost> => {
     if (closed) {
       throw new Error("GatewayRuntime has been closed");
     }

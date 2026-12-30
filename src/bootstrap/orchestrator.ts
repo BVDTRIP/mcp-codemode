@@ -426,11 +426,12 @@ export async function runLifecycle(opts: OrchestratorOptions): Promise<{
     }
   }
 
-  // Step 5: Optional Cloudflare Cloud Provisioning
+  // Step 5: Optional Cloudflare Cloud / Hybrid Provisioning
   if (!shouldSkip("cloudflare")) {
-    if (mode === "cloud") {
+    if (mode === "cloud" || mode === "hybrid") {
       const cfRes = await runCloudflareBootstrap({
         repoRoot,
+        mode,
         workerName: opts.workerName,
         bridgeUrl: opts.bridgeUrl,
         accountId: opts.accountId,

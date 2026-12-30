@@ -71,7 +71,7 @@ Commands:
   isolate      Unified host context isolation: route MCPs -> Code Mode & offload skills -> CapWiki
 
 Options:
-  --mode <local|cloud>             Deployment mode (default: local)
+  --mode <local|cloud|hybrid>      Execution & deployment mode (default: local)
   --profile <name>                 Active MCP profile (default: core)
   --enable <id1,id2>               Enable optional MCP integrations from catalog
   --isolate-context                During setup, also extract host MCPs -> Code Mode & host skills -> CapWiki
@@ -150,10 +150,13 @@ const splitCsv = (raw) =>
 const enableIntegrations = splitCsv(getFlag("--enable"));
 const isolateActionRaw = getFlag("--action") ?? (hasFlag("--apply") ? "apply" : hasFlag("--restore") ? "restore" : "audit");
 
+const rawMode = getFlag("--mode");
+const resolvedMode = rawMode === "cloud" || rawMode === "hybrid" ? rawMode : "local";
+
 const result = await runLifecycle({
   repoRoot,
   command,
-  mode: getFlag("--mode") === "cloud" ? "cloud" : "local",
+  mode: resolvedMode,
   profile: getFlag("--profile"),
   enableIntegrations,
   resume: hasFlag("--resume"),
