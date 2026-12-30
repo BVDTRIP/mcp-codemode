@@ -1,0 +1,31 @@
+{"query":"systematic-debugging","explicit":["systematic-debugging"]}
+{"query":"Usa systematic-debugging, writing-plans e anti-slop-engineering per correggere un bug in 9router","explicit":["systematic-debugging","writing-plans","anti-slop-engineering"]}
+{"query":"Usa impeccable e motionmaxxing per migliorare un sito web","explicit":["impeccable","motionmaxxing"]}
+{"query":"Create a step-by-step implementation plan with tests and file paths","relevant":["writing-plans"]}
+{"query":"Revisione responsiva e accessibilità di una dashboard","relevant":["impeccable"]}
+{"query":"indagine causale malfunzionamenti imprevisti","relevant":["systematic-debugging"],"pilot_terms":true}
+{"query":"regia videoclip tipografia cinetica","relevant":["motionmaxxing"],"pilot_terms":true}
+{"query":"qzxnever","relevant":[]}
+
+{"query":"Il test fallisce solo al secondo avvio. Voglio isolare il primo passaggio che differisce tra le due esecuzioni.","relevant":["systematic-debugging"],"held_out":true}
+{"query":"The dashboard becomes hard to scan on a phone. Review contrast, visual order and tap targets.","relevant":["impeccable"],"held_out":true}
+{"query":"Prepara una sequenza di interventi per consegnare a un altro sviluppatore una modifica che attraversa tre moduli.","relevant":["writing-plans"],"held_out":true}
+{"query":"Review an agent-generated patch for weakened assertions and out-of-scope edits.","relevant":["anti-slop-engineering"],"held_out":true}
+{"query":"Help choreograph a brand film where lettering evolves across cuts and lands on the soundtrack.","relevant":["motionmaxxing"],"held_out":true}
+{"query":"Individua quale funzione inizia a restituire dati diversi dopo la modifica e separa le ipotesi prima di cambiare il codice.","relevant":["systematic-debugging"],"held_out":true}
+{"query":"Use systematic-debugging, writing-plans and impeccable for the investigation, rollout and UI review.","explicit":["systematic-debugging","writing-plans","impeccable"],"held_out":true}
+{"query":"Usa openai-curated-remote/superpowers@7.1.0:writing-plans e skill-inesistente-42.","explicit":["openai-curated-remote/superpowers@7.1.0:writing-plans","skill-inesistente-42"],"available":[true,false],"held_out":true}
+
+{"query":"Map the callers of a function and estimate its blast radius in the codebase before editing it.","relevant":["gitnexus-exploring","gitnexus-debugging"],"held_out":true,"coverage":"outside_pilot"}
+{"query":"Create a vector-editable page layout with facing editorial spreads and typographic styles.","relevant":["designcraft"],"held_out":true,"coverage":"outside_pilot"}
+{"query":"Turn a spoken interview into timed captions for a Remotion composition.","relevant":["remotion-captions"],"held_out":true,"coverage":"outside_pilot"}
+{"query":"zqvwxp jkrzfvn","relevant":[],"held_out":true,"coverage":"negative"}
+
+{"query":"Vorrei orientarmi in un progetto ereditato. Da dove parte l'elaborazione quando arriva una richiesta e quali componenti attraversa?","relevant":["gitnexus-exploring"],"held_out":true,"coverage":"new"}
+{"query":"Set a publication grid, balance image placement and proof pages for text overflow.","relevant":["designcraft"],"held_out":true,"coverage":"new"}
+{"query":"Ho un file SRT da sincronizzare con l'animazione di un video fatto con React.","relevant":["remotion-captions"],"held_out":true,"coverage":"new"}
+{"query":"Before editing the solution, help me reproduce a failure whose trigger is still unclear.","relevant":["systematic-debugging"],"held_out":true,"coverage":"new"}
+{"query":"Rendi più chiara la schermata di onboarding e controlla i punti in cui l'utente può sbagliare.","relevant":["impeccable"],"held_out":true,"coverage":"new"}
+{"query":"Write a developer handoff that names the modules to edit and the checks for each change.","relevant":["writing-plans"],"held_out":true,"coverage":"new"}
+{"query":"qxzrrv skglpx","relevant":[],"held_out":true,"coverage":"new"}
+{"query":"Spiega come un calendario segna gli anni bisestili.","relevant":[],"held_out":true,"coverage":"new"}

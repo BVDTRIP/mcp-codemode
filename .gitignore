@@ -8,6 +8,10 @@ logs/
 backups/
 .superpowers/
 .pytest_cache/
+.venv-capwiki/
+vendor/capwiki/.pytest_cache/
+vendor/capwiki/**/__pycache__/
+data/capwiki/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
