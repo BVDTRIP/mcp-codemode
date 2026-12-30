@@ -27,6 +27,8 @@ import { WorkerdCodeModeHost } from "../worker/workerd-host.ts";
 import { RemoteWorkerCodeModeHost, type CodeModeExecutorHost } from "../worker/remote-worker-host.ts";
 import { readBridgeSecret } from "../security/bridge-secret.ts";
 import type { SetupMode } from "../bootstrap/types.ts";
+import { getCapWikiVenvPython } from "../bootstrap/capwiki-bootstrap.ts";
+import type { ServerConnectionConfig } from "../types.ts";
 import {
   applyHostContextIsolation,
   auditHostClientExposure,
@@ -270,25 +272,119 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
     });
   }
 
+  const resolvedRepoRoot = opts.repoRoot ?? REPO_ROOT;
+
   let capWikiProvider: ReturnType<typeof createCapWikiProvider> | undefined;
-  const capWikiMode = (process.env.CODEMODE_CAPWIKI_MODE ?? "native").trim().toLowerCase();
-  const hasExternalCapWiki = discoveredConfigs.has(CAPWIKI_SERVER_ID) && capWikiMode === "external";
-  if (
-    !hasExternalCapWiki &&
+  const rawCapWikiMode = (process.env.CODEMODE_CAPWIKI_MODE ?? "auto").trim().toLowerCase();
+  const capWikiMode: "auto" | "python" | "native" | "external" =
+    rawCapWikiMode === "python" || rawCapWikiMode === "native" || rawCapWikiMode === "external"
+      ? rawCapWikiMode
+      : "auto";
+  const shouldManageCapWiki =
+    capWikiMode !== "external" &&
     (opts.includeNativeProviders === true ||
-      (opts.includeNativeProviders !== false && enabledSet.has(CAPWIKI_SERVER_ID)))
-  ) {
+      (opts.includeNativeProviders !== false && enabledSet.has(CAPWIKI_SERVER_ID)));
+
+  if (shouldManageCapWiki) {
     const capWikiEnrich = serversCfg.serverEnrichments?.[CAPWIKI_SERVER_ID];
-    capWikiProvider = createCapWikiProvider({
-      repoRoot: REPO_ROOT,
-    });
-    connectionManager.registerNativeProvider(capWikiProvider, {
-      timeoutMs: capWikiEnrich?.timeoutMs,
-    });
-    registerNativeProviderIntoRegistry(registry, capWikiProvider, {
-      enabledInPilot: enabledSet.has(capWikiProvider.serverId),
-      timeoutMs: capWikiEnrich?.timeoutMs,
-    });
+    const venvPython = getCapWikiVenvPython(resolvedRepoRoot);
+    const mcpServerScript = path.join(resolvedRepoRoot, "vendor", "capwiki", "engine", "mcp_server.py");
+    const vendorCwd = path.join(resolvedRepoRoot, "vendor", "capwiki");
+    const hasVendoredPython = fs.existsSync(venvPython) && fs.existsSync(mcpServerScript);
+
+    const registerNativeCapWiki = () => {
+      capWikiProvider = createCapWikiProvider({
+        repoRoot: resolvedRepoRoot,
+      });
+      connectionManager.registerNativeProvider(capWikiProvider, {
+        timeoutMs: capWikiEnrich?.timeoutMs,
+      });
+      registerNativeProviderIntoRegistry(registry, capWikiProvider, {
+        enabledInPilot: enabledSet.has(capWikiProvider.serverId),
+        timeoutMs: capWikiEnrich?.timeoutMs,
+      });
+    };
+
+    const registerVendoredPythonCapWiki = async () => {
+      const rawVaultRoot = process.env.ACW_VAULT_ROOT?.trim();
+      const vaultRoot = rawVaultRoot
+        ? path.resolve(resolvedRepoRoot, rawVaultRoot)
+        : path.join(resolvedRepoRoot, "data", "capwiki");
+      fs.mkdirSync(path.join(vaultRoot, "skills"), { recursive: true });
+
+      const vendoredConfig: ServerConnectionConfig = {
+        serverId: CAPWIKI_SERVER_ID,
+        displayName: "Vendored Capability Wiki (Python 10-tool)",
+        description: "Full 10-tool vendored Python Agent Capability Wiki MCP server.",
+        transport: "stdio",
+        command: venvPython,
+        args: ["-B", mcpServerScript],
+        cwd: vendorCwd,
+        env: {
+          PYTHONUTF8: "1",
+          PYTHONIOENCODING: "utf-8",
+          ACW_VAULT_ROOT: vaultRoot,
+          ACW_CLIENT: process.env.ACW_CLIENT ?? "antigravity",
+        },
+        originSource: "codemode-vendored-capwiki",
+        verificationClass: "VERIFIED_WORKING",
+        authMode: "none",
+        defaultCategory: capWikiEnrich?.category ?? "knowledge-and-docs",
+        defaultRiskClass: capWikiEnrich?.defaultRiskClass ?? "read_only",
+        timeoutMs: capWikiEnrich?.timeoutMs ?? 30_000,
+      };
+
+      connectionManager.registerServer(vendoredConfig);
+      registry.upsertServer({
+        ...vendoredConfig,
+        state: "REGISTERED",
+        toolCount: 0,
+      });
+      await registry.refreshFromLive(CAPWIKI_SERVER_ID, connectionManager, {
+        ...capWikiEnrich,
+        enabledInPilot: enabledSet.has(CAPWIKI_SERVER_ID),
+      });
+    };
+
+    if (capWikiMode === "python") {
+      if (!hasVendoredPython) {
+        await connectionManager.closeAll();
+        registry.close();
+        const missing = !fs.existsSync(venvPython)
+          ? `isolated Python venv not found at '${venvPython}'`
+          : `vendored CapWiki server not found at '${mcpServerScript}'`;
+        throw new Error(
+          `CODEMODE_CAPWIKI_MODE=python requires the vendored 10-tool CapWiki Python runtime, but ${missing}. Run \`setup\` (e.g. \`./setup.ps1\` or \`./setup.sh\`) to initialize \`.venv-capwiki\`, or set \`CODEMODE_CAPWIKI_MODE=native\` to use the built-in Node fallback.`,
+        );
+      }
+      try {
+        await registerVendoredPythonCapWiki();
+      } catch (err) {
+        await connectionManager.closeAll();
+        registry.close();
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(
+          `CODEMODE_CAPWIKI_MODE=python failed to start vendored CapWiki server: ${msg}. Re-run \`setup\` or set \`CODEMODE_CAPWIKI_MODE=native\`.`,
+        );
+      }
+    } else if (capWikiMode === "auto") {
+      if (hasVendoredPython) {
+        try {
+          await registerVendoredPythonCapWiki();
+        } catch (err) {
+          await connectionManager.disconnect(CAPWIKI_SERVER_ID).catch(() => {});
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error(
+            `[codemode] vendored CapWiki Python startup failed in auto mode (${redactText(msg)}); falling back to native TS provider.`,
+          );
+          registerNativeCapWiki();
+        }
+      } else {
+        registerNativeCapWiki();
+      }
+    } else {
+      registerNativeCapWiki();
+    }
   }
 
   const policyEngine = new PolicyEngine(registry.db, policiesCfg);
@@ -343,7 +439,6 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
     traceStore,
   });
 
-  const resolvedRepoRoot = opts.repoRoot ?? REPO_ROOT;
   const rawExecMode = (opts.executionMode ?? process.env.CODEMODE_EXECUTION_MODE ?? "local")
     .trim()
     .toLowerCase();
@@ -480,6 +575,11 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
         const enrich = serversCfg.serverEnrichments?.[id] ?? {};
         if (id === CODEOPS_SERVER_ID && codeOpsProvider) {
           out[id] = registerNativeProviderIntoRegistry(registry, codeOpsProvider, {
+            enabledInPilot: enabledSet.has(id),
+            timeoutMs: enrich.timeoutMs,
+          });
+        } else if (id === CAPWIKI_SERVER_ID && capWikiProvider) {
+          out[id] = registerNativeProviderIntoRegistry(registry, capWikiProvider, {
             enabledInPilot: enabledSet.has(id),
             timeoutMs: enrich.timeoutMs,
           });
