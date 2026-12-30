@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="Measured benchmark ledger across three upstream MCP servers">
+  <!-- Blueprint: Column aligned on the decimal (left statement + right editorial ledger, zero cards, zero borders) -->
+  <rect width="1200" height="340" fill="#0a0a0a"/>
+
+  <!-- Left statement -->
+  <text x="56" y="106" fill="#efefef" font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="38" font-weight="500" letter-spacing="-0.025em">Measured across</text>
+  <text x="56" y="150" fill="#efefef" font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="38" font-weight="500" letter-spacing="-0.025em">three servers.</text>
+  <text x="56" y="196" fill="#8c8c8c" font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15">impeccable-video, fastsh, and</text>
+  <text x="56" y="218" fill="#8c8c8c" font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15">rhymeforge-engine in one workflow.</text>
+  <text x="56" y="274" fill="#8c8c8c" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">benchmarks/latest-benchmark-report.md</text>
+
+  <!-- Right Ledger Stage -->
+  <rect x="440" y="32" width="724" height="276" fill="#151515"/>
+
+  <!-- Column headers (sentence case, readable size) -->
+  <g font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#8c8c8c">
+    <text x="472" y="76">Execution mode</text>
+    <text x="772" y="76" text-anchor="end">Schema tokens</text>
+    <text x="954" y="76" text-anchor="end">Output to LLM</text>
+    <text x="1132" y="76" text-anchor="end">Latency</text>
+  </g>
+
+  <!-- Row 1: Direct Exposure (Full) -->
+  <g font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16">
+    <text x="472" y="128" fill="#b8b8b8">Direct exposure (59 entries)</text>
+    <text x="772" y="128" text-anchor="end" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="15">597,259</text>
+    <text x="954" y="128" text-anchor="end" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="15">62,780 B</text>
+    <text x="1132" y="128" text-anchor="end" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="15">526 ms</text>
+  </g>
+
+  <!-- Row 2: Direct Exposure (Active) -->
+  <g font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16">
+    <text x="472" y="176" fill="#b8b8b8">Direct exposure (23 active)</text>
+    <text x="772" y="176" text-anchor="end" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="15">103,887</text>
+    <text x="954" y="176" text-anchor="end" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="15">62,780 B</text>
+    <text x="1132" y="176" text-anchor="end" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="15">526 ms</text>
+  </g>
+
+  <!-- Row 3: Dynamic Discovery + Single -->
+  <g font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16">
+    <text x="472" y="224" fill="#b8b8b8">Discovery + single execute</text>
+    <text x="772" y="224" text-anchor="end" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="15">1,005</text>
+    <text x="954" y="224" text-anchor="end" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="15">39,686 B</text>
+    <text x="1132" y="224" text-anchor="end" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="15">371 ms</text>
+  </g>
+
+  <!-- Row 4: CodeMode workerd (highlighted by tone step + single crimson bar) -->
+  <rect x="440" y="248" width="724" height="60" fill="#1f1f1f"/>
+  <rect x="440" y="248" width="4" height="60" fill="#b11226"/>
+  <g font-family="'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16.5">
+    <text x="472" y="284" fill="#efefef" font-weight="500">CodeMode workerd sandbox</text>
+    <text x="772" y="284" text-anchor="end" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="15.5" font-weight="600">1,005</text>
+    <text x="954" y="284" text-anchor="end" fill="#efefef" font-family="'JetBrains Mono', Consolas, monospace" font-size="15.5" font-weight="600">7,193 B</text>
+    <text x="1132" y="284" text-anchor="end" fill="#d4263b" font-family="'JetBrains Mono', Consolas, monospace" font-size="15.5" font-weight="700">202 ms</text>
+  </g>
+</svg>

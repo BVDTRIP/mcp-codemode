@@ -1,0 +1,49 @@
+{
+  "direction": "product-performs",
+  "seed": 79868991,
+  "name": "The product performs — Black and crimson",
+  "sourceSkill": "design-taste-frontend (tasteskill v2) + impeccable (craft-floor)",
+  "version": "2.0.0",
+  "lockedAt": "2026-12-30",
+  "themes": {
+    "dark": {
+      "bg": "#0a0a0a",
+      "surface": "#151515",
+      "surfaceElevated": "#1f1f1f",
+      "ink": "#efefef",
+      "secondary": "#b8b8b8",
+      "muted": "#8c8c8c",
+      "accent": "#b11226",
+      "accentBright": "#d4263b",
+      "accentInk": "#ffffff",
+      "fieldInvert": "#efefef",
+      "fieldInvertInk": "#0a0a0a"
+    },
+    "light": {
+      "bg": "#ffffff",
+      "surface": "#f3f3f1",
+      "surfaceElevated": "#e8e8e5",
+      "ink": "#0a0a0a",
+      "secondary": "#3f3f3f",
+      "muted": "#5c5c5c",
+      "accent": "#b11226",
+      "accentBright": "#991021",
+      "accentInk": "#ffffff",
+      "fieldInvert": "#0a0a0a",
+      "fieldInvertInk": "#efefef"
+    }
+  },
+  "typography": {
+    "display": "'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif",
+    "body": "'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif",
+    "code": "'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, monospace"
+  },
+  "motion": {
+    "signature": "shutter-image",
+    "shutterDurationSec": 1.1,
+    "ease": "expo.out",
+    "fps": 30,
+    "width": 1920,
+    "height": 1080
+  }
+}
