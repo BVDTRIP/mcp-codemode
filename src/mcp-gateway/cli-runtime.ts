@@ -612,26 +612,41 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
 
   const close = async () => {
     closed = true;
-    if (workerdWarmUpPromise) {
-      await workerdWarmUpPromise.catch(() => {});
-      workerdWarmUpPromise = null;
+    const bounded = (p: Promise<unknown> | null, ms = 10_000): Promise<unknown> =>
+      p
+        ? Promise.race([
+            p.catch(() => {}),
+            new Promise((resolve) => setTimeout(resolve, ms).unref()),
+          ])
+        : Promise.resolve();
+    try {
+      try {
+        await bounded(workerdWarmUpPromise);
+        workerdWarmUpPromise = null;
+        await bounded(workerdInitPromise);
+        await bounded(workerdInstancePromise);
+      } finally {
+        try {
+          if (workerdHost) {
+            const h = workerdHost;
+            workerdHost = null;
+            await bounded(h.dispose(), 15_000);
+          }
+        } finally {
+          try {
+            if (bridge) {
+              const b = bridge;
+              bridge = null;
+              await bounded(b.close());
+            }
+          } finally {
+            await connectionManager.closeAll();
+          }
+        }
+      }
+    } finally {
+      registry.close();
     }
-    if (workerdInitPromise) {
-      await workerdInitPromise.catch(() => {});
-    }
-    if (workerdInstancePromise) {
-      await workerdInstancePromise.catch(() => {});
-    }
-    if (workerdHost) {
-      await workerdHost.dispose();
-      workerdHost = null;
-    }
-    if (bridge) {
-      await bridge.close();
-      bridge = null;
-    }
-    await connectionManager.closeAll();
-    registry.close();
   };
 
   return {

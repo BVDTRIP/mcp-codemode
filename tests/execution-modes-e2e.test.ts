@@ -96,6 +96,8 @@ test("hybrid mode authenticates Remote Worker <-> local Loopback Bridge using sh
   const tmp = makeTempDir("cm-mode-hybrid-");
   const sharedToken = "d".repeat(64);
   writeBridgeSecret(tmp, sharedToken);
+  // repoRoot=tmp has no skills/: seed bundled skills so CapWiki indexes >= 1 skill (assertion stays strict)
+  fs.cpSync(path.resolve(import.meta.dirname, "..", "skills"), path.join(tmp, "skills"), { recursive: true });
 
   // Pick a fixed local bridge port for the hybrid test
   const probe = http.createServer();

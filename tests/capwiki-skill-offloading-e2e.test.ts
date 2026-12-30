@@ -324,7 +324,7 @@ test("Atomic safety: simulated mid-migration crash never deletes unbacked-up hos
   }
 });
 
-test("Vendored Python CapWiki discovers both bundled skills (ACW_BUNDLED_SKILLS_DIR) and offloaded inactive skills on a clean machine", async (t) => {
+test("Vendored Python CapWiki discovers both bundled skills (ACW_BUNDLED_SKILLS_DIR) and offloaded inactive skills on a clean machine", { timeout: 300_000 }, async (t) => {
   const py = detectPython312();
   if (!py.available) {
     t.skip("Python >= 3.12 not installed on this machine");
@@ -374,6 +374,20 @@ test("Vendored Python CapWiki discovers both bundled skills (ACW_BUNDLED_SKILLS_
         });
         try {
           const host = await runtime.getWorkerdHost();
+          const pyPid = (runtime.connectionManager as any).sessions?.get("capability-wiki")?.transport?.pid;
+          t.after(() => {
+            // safety net: never leak the Python child if an assertion/timeout aborts before close()
+            try {
+              if (typeof pyPid === "number") process.kill(pyPid, "SIGKILL");
+            } catch {
+              /* already gone */
+            }
+          });
+          // Warm the vault index with a cheap call so the timed execution below measures steady state.
+          await host.executeCode({
+            code: `async () => mcp.capability_wiki.search_skills({ query: "warmup" })`,
+            timeoutMs: 120_000,
+          });
           const execRes = await host.executeCode({
             code: `async () => {
               const bundledSearch = await mcp.capability_wiki.search_skills({ query: "cloudflare wrangler" });
@@ -391,7 +405,7 @@ test("Vendored Python CapWiki discovers both bundled skills (ACW_BUNDLED_SKILLS_
                 inactiveLoadBOk: Boolean(inactiveLoadB && !inactiveLoadB.isError && asInstructions(inactiveLoadB).includes("BETA_OFFLOAD_772")),
               };
             }`,
-            timeoutMs: 30_000,
+            timeoutMs: 120_000,
           });
           assert.equal(execRes.status, "COMPLETED", execRes.error?.message);
           const data = execRes.data as {

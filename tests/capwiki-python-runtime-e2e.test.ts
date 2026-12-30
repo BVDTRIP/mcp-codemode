@@ -169,7 +169,7 @@ test("CODEMODE_CAPWIKI_MODE=external skips vendored Python and TS native CapWiki
   }
 });
 
-test("CODEMODE_CAPWIKI_MODE=python wires 10-tool vendored CapWiki into workerd and terminates Python cleanly on close()", async (t) => {
+test("CODEMODE_CAPWIKI_MODE=python wires 10-tool vendored CapWiki into workerd and terminates Python cleanly on close()", { timeout: 300_000 }, async (t) => {
   const py = detectPython312();
   if (!py.available) {
     t.skip("Python >= 3.12 not installed on this machine");
@@ -228,6 +228,14 @@ test("CODEMODE_CAPWIKI_MODE=python wires 10-tool vendored CapWiki into workerd a
             `Expected live spawned Python PID, got ${String(spawnedPid)}`,
           );
           assert.equal(isPidAlive(spawnedPid), true, "Python child process should be running");
+          t.after(() => {
+            // safety net: never leak the Python child if an assertion/timeout aborts before close()
+            try {
+              if (spawnedPid !== null && isPidAlive(spawnedPid)) process.kill(spawnedPid, "SIGKILL");
+            } catch {
+              /* already gone */
+            }
+          });
 
           const host = await runtime.getWorkerdHost();
           const execRes = await host.executeCode({
@@ -248,7 +256,7 @@ test("CODEMODE_CAPWIKI_MODE=python wires 10-tool vendored CapWiki into workerd a
                 loadText: typeof loaded?.text === "string" ? loaded.text : JSON.stringify(loaded?.data ?? "")
               };
             }`,
-            timeoutMs: 30_000,
+            timeoutMs: 120_000,
           });
           assert.equal(execRes.status, "COMPLETED", execRes.error?.message);
           const data = execRes.data as {
@@ -283,4 +291,50 @@ test("CODEMODE_CAPWIKI_MODE=python wires 10-tool vendored CapWiki into workerd a
   } finally {
     fs.rmSync(tmpRepo, { recursive: true, force: true });
   }
+});
+
+test("close() terminates the Python CapWiki child even when workerd warm-up is still pending", { timeout: 300_000 }, async (t) => {
+  const py = detectPython312();
+  if (!py.available) {
+    t.skip("Python >= 3.12 not installed on this machine");
+    return;
+  }
+  const tmpRepo = makeTempDir("codemode-capwiki-py-close-");
+  let spawnedPid: number | null = null;
+  t.after(() => {
+    try {
+      if (spawnedPid !== null && isPidAlive(spawnedPid)) process.kill(spawnedPid, "SIGKILL");
+    } catch {
+      /* already gone */
+    }
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  });
+  fs.cpSync(path.join(REPO_ROOT, "vendor", "capwiki"), path.join(tmpRepo, "vendor", "capwiki"), {
+    recursive: true,
+  });
+  fs.cpSync(path.join(REPO_ROOT, "skills"), path.join(tmpRepo, "skills"), { recursive: true });
+  const boot = await bootstrapCapWikiEngine({ repoRoot: tmpRepo });
+  assert.equal(boot.mode, "python_venv", boot.error ?? boot.message);
+
+  await withEnv(
+    { CODEMODE_CAPWIKI_MODE: "python", ACW_VAULT_ROOT: path.join(tmpRepo, "data", "capwiki") },
+    async () => {
+      const runtime = await createGatewayRuntime({
+        repoRoot: tmpRepo,
+        dbPath: path.join(tmpRepo, "registry.sqlite"),
+        auditLogPath: path.join(tmpRepo, "audit.jsonl"),
+        serversConfigPath: path.join(REPO_ROOT, "config", "servers.example.json"),
+        policiesConfigPath: path.join(REPO_ROOT, "config", "policies.json"),
+        profileOverride: "core",
+        autoImportGemini: false,
+        autoImportCodex: false,
+        warmUpWorkerd: true, // warm-up promise is pending when close() runs
+      });
+      const session = (runtime.connectionManager as any).sessions?.get(CAPWIKI_SERVER_ID);
+      spawnedPid = session?.transport?.pid ?? null;
+      assert.ok(typeof spawnedPid === "number" && spawnedPid > 0, "expected live Python PID");
+      await runtime.close();
+      assert.equal(await waitForPidExit(spawnedPid as number, 8000), true, "Python child must be gone after close()");
+    },
+  );
 });

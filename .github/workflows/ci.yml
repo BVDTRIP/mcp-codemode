@@ -13,6 +13,7 @@ jobs:
   security-supply-chain:
     name: Secret Scanning, Git History & Dependency Audit
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout full history
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -39,6 +40,7 @@ jobs:
   verify:
     name: Build, Full Tests & Clean-Room Setup (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -92,26 +94,14 @@ jobs:
 
       - name: Run vendored CapWiki Python engine tests (Unix)
         if: runner.os != 'Windows'
-        run: >-
-          .venv-capwiki/bin/python -m pytest vendor/capwiki/engine/tests
-          --ignore=vendor/capwiki/engine/tests/test_portability_hygiene.py
-          --ignore=vendor/capwiki/engine/tests/test_skill_vault_bundle.py
-          --ignore=vendor/capwiki/engine/tests/test_capwiki_review_blockers.py
-          --ignore=vendor/capwiki/engine/tests/test_contextual_discovery.py
-          --ignore=vendor/capwiki/engine/tests/test_registration_safety.py
-          -k "not test_conoscenza_base_and_wiki_sources_consistency_and_empty_dirs_cleaned and not test_all_9_mcp_tools_expose_tool_annotations"
+        # Ignores/skips for non-vendored assets live in vendor/capwiki/engine/tests/conftest.py
+        run: .venv-capwiki/bin/python -m pytest vendor/capwiki/engine/tests -q
 
       - name: Run vendored CapWiki Python engine tests (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: >-
-          .venv-capwiki\Scripts\python.exe -m pytest vendor/capwiki/engine/tests
-          --ignore=vendor/capwiki/engine/tests/test_portability_hygiene.py
-          --ignore=vendor/capwiki/engine/tests/test_skill_vault_bundle.py
-          --ignore=vendor/capwiki/engine/tests/test_capwiki_review_blockers.py
-          --ignore=vendor/capwiki/engine/tests/test_contextual_discovery.py
-          --ignore=vendor/capwiki/engine/tests/test_registration_safety.py
-          -k "not test_conoscenza_base_and_wiki_sources_consistency_and_empty_dirs_cleaned and not test_all_9_mcp_tools_expose_tool_annotations"
+        # Ignores/skips for non-vendored assets live in vendor/capwiki/engine/tests/conftest.py
+        run: .venv-capwiki\Scripts\python.exe -m pytest vendor/capwiki/engine/tests -q
 
       - name: Run CapWiki Python runtime & offloading E2E tests
         run: npm run test:capwiki-python

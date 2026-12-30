@@ -338,11 +338,12 @@ def test_router_cli_multiclient_catalog_dispatch_and_client_forwarding(tmp_path,
     assert captured["route"]["vault"] == tmp_path
 
 
-def test_all_9_mcp_tools_expose_tool_annotations():
+def test_all_10_mcp_tools_expose_tool_annotations():
     tools = asyncio.run(mcp_server.mcp.list_tools())
     by_name = {t.name: t for t in tools}
     expected_readonly = {
         "search_skills",
+        "plan_skill_discovery",
         "read_skill",
         "read_skill_resource",
         "search_plugins",

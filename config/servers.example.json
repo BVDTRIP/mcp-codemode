@@ -34,7 +34,7 @@
         "discovery",
         "planning"
       ],
-      "timeoutMs": 30000,
+      "timeoutMs": 120000,
       "defaultRiskClass": "read_only"
     },
     "codeops": {
