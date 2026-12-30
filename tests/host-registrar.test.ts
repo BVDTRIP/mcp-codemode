@@ -47,22 +47,32 @@ function setupFakeHome() {
   fs.mkdirSync(path.dirname(cursorPath), { recursive: true });
   fs.writeFileSync(cursorPath, JSON.stringify({ mcpServers: {} }, null, 2), "utf-8");
 
-  return { root, homeDir, appDataDir, repoRoot, geminiPath, codexPath, claudePath, cursorPath };
+  const openCodePath = path.join(homeDir, ".config", "opencode", "opencode.json");
+  fs.mkdirSync(path.dirname(openCodePath), { recursive: true });
+  fs.writeFileSync(openCodePath, JSON.stringify({ $schema: "https://opencode.ai/config.json", mcp: {} }, null, 2), "utf-8");
+
+  const vsCodePath = path.join(appDataDir, "Code", "User", "mcp.json");
+  fs.mkdirSync(path.dirname(vsCodePath), { recursive: true });
+  fs.writeFileSync(vsCodePath, JSON.stringify({ servers: {}, inputs: [] }, null, 2), "utf-8");
+
+  return { root, homeDir, appDataDir, repoRoot, geminiPath, codexPath, claudePath, cursorPath, openCodePath, vsCodePath };
 }
 
-test("detectMcpHosts, registerCodeModeInHosts (idempotent merge), and rollbackHostRegistrations work across 4 hosts", () => {
+test("detectMcpHosts, registerCodeModeInHosts (idempotent merge), and rollbackHostRegistrations work across 6 hosts", () => {
   const fx = setupFakeHome();
   try {
     const detection = { homeDir: fx.homeDir, appDataDir: fx.appDataDir, platform: "win32" as const };
     const detected = detectMcpHosts(detection);
-    assert.equal(detected.filter((h) => h.exists).length, 4);
+    assert.equal(detected.filter((h) => h.exists).length, 6);
 
     const origGemini = fs.readFileSync(fx.geminiPath, "utf-8");
     const origCodex = fs.readFileSync(fx.codexPath, "utf-8");
+    const origOpenCode = fs.readFileSync(fx.openCodePath, "utf-8");
+    const origVsCode = fs.readFileSync(fx.vsCodePath, "utf-8");
 
     const first = registerCodeModeInHosts({ repoRoot: fx.repoRoot, detection });
     assert.equal(first.ok, true);
-    assert.equal(first.results.filter((r) => r.status === "registered" && r.verified).length, 4);
+    assert.equal(first.results.filter((r) => r.status === "registered" && r.verified).length, 6);
 
     // Existing servers preserved verbatim
     const gemJson = JSON.parse(fs.readFileSync(fx.geminiPath, "utf-8"));
@@ -73,17 +83,26 @@ test("detectMcpHosts, registerCodeModeInHosts (idempotent merge), and rollbackHo
     assert.ok(codexParsed.mcp_servers.existing_codex);
     assert.ok(codexParsed.mcp_servers.codemode);
 
+    const ocJson = JSON.parse(fs.readFileSync(fx.openCodePath, "utf-8"));
+    assert.equal(ocJson.mcp.codemode.type, "local");
+    assert.equal(ocJson.mcp.codemode.enabled, true);
+
+    const vsJson = JSON.parse(fs.readFileSync(fx.vsCodePath, "utf-8"));
+    assert.equal(vsJson.servers.codemode.type, "stdio");
+
     // Second run is idempotent
     const second = registerCodeModeInHosts({ repoRoot: fx.repoRoot, detection });
     assert.equal(second.ok, true);
-    assert.equal(second.results.filter((r) => r.status === "already_registered").length, 4);
+    assert.equal(second.results.filter((r) => r.status === "already_registered").length, 6);
 
     // Rollback restores original files byte-for-byte
     const rb = rollbackHostRegistrations(fx.repoRoot);
     assert.equal(rb.ok, true);
-    assert.equal(rb.restoredCount, 4);
+    assert.equal(rb.restoredCount, 6);
     assert.equal(fs.readFileSync(fx.geminiPath, "utf-8"), origGemini);
     assert.equal(fs.readFileSync(fx.codexPath, "utf-8"), origCodex);
+    assert.equal(fs.readFileSync(fx.openCodePath, "utf-8"), origOpenCode);
+    assert.equal(fs.readFileSync(fx.vsCodePath, "utf-8"), origVsCode);
   } finally {
     fs.rmSync(fx.root, { recursive: true, force: true });
   }

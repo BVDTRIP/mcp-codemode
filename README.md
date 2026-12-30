@@ -100,12 +100,12 @@ Run via `.\setup.ps1 -Command <cmd>`, `./setup.sh <cmd>`, `npm run <cmd>`, or `n
 
 ---
 
-## Registering in an MCP Host (Antigravity, Claude Desktop, Cursor, Codex)
+## Registering in an MCP Host (Antigravity, Codex, OpenCode, Cursor, VS Code, Claude Desktop)
 
 ### Automatic Registration (Recommended — with SHA-256 Backup & Rollback)
 
 ```powershell
-# Detect and register Code Mode across Antigravity/Gemini, Codex, Claude Desktop, and Cursor
+# Detect and register Code Mode across Antigravity/Gemini, Codex, OpenCode, Cursor, VS Code, and Claude Desktop
 .\setup.ps1 -Command register-hosts
 # Or during initial setup:
 .\setup.ps1 -RegisterHosts
@@ -113,6 +113,14 @@ Run via `.\setup.ps1 -Command <cmd>`, `./setup.sh <cmd>`, `npm run <cmd>`, or `n
 # Rollback to exact pre-registration configs anytime
 .\setup.ps1 -Command register-hosts -RollbackHosts
 ```
+
+Supported host config formats (non-destructive merge, existing servers preserved, SHA-256 backup manifest in `.codemode-backups/host-registration/manifest.json`):
+- **Antigravity / Gemini**: `~/.gemini/config/mcp_config.json` (`mcpServers.codemode`, preserves eager `tools` and sets `CODEMODE_CAPWIKI_MODE=external` if an external `capability-wiki` entry exists)
+- **OpenAI Codex**: `~/.codex/config.toml` (`[mcp_servers.codemode]`, preserves existing `--profile` / `--auto-import-codex` / timeout settings)
+- **OpenCode**: `~/.config/opencode/opencode.json` (`mcp.codemode` with `type: "local"`, `enabled: true`)
+- **Cursor**: `~/.cursor/mcp.json` (`mcpServers.codemode`)
+- **VS Code**: `%APPDATA%/Code/User/mcp.json` (`servers.codemode` with `type: "stdio"`)
+- **Claude Desktop**: `%APPDATA%/Claude/claude_desktop_config.json` (`mcpServers.codemode`)
 
 ### Manual Configuration
 

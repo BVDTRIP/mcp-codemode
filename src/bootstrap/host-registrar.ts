@@ -4,12 +4,18 @@ import os from "node:os";
 import path from "node:path";
 import { parse as parseToml } from "@iarna/toml";
 
-export type SupportedMcpHostId = "gemini" | "codex" | "claude-desktop" | "cursor";
+export type SupportedMcpHostId =
+  | "gemini"
+  | "codex"
+  | "claude-desktop"
+  | "cursor"
+  | "opencode"
+  | "vscode";
 
 export interface DetectedMcpHost {
   id: SupportedMcpHostId;
   name: string;
-  format: "json" | "toml";
+  format: "json" | "toml" | "opencode-json" | "vscode-json";
   configPath: string;
   exists: boolean;
   alreadyRegistered: boolean;
@@ -78,11 +84,46 @@ function getClaudeDesktopConfigPath(homeDir: string, platform: NodeJS.Platform, 
   return path.join(homeDir, ".config", "Claude", "claude_desktop_config.json");
 }
 
+function getVsCodeMcpConfigPath(homeDir: string, platform: NodeJS.Platform, appDataDir?: string): string {
+  if (platform === "win32") {
+    const appData = appDataDir || process.env.APPDATA || path.join(homeDir, "AppData", "Roaming");
+    return path.join(appData, "Code", "User", "mcp.json");
+  }
+  if (platform === "darwin") {
+    return path.join(homeDir, "Library", "Application Support", "Code", "User", "mcp.json");
+  }
+  return path.join(homeDir, ".config", "Code", "User", "mcp.json");
+}
+
+function getOpenCodeConfigPath(homeDir: string): string {
+  return path.join(homeDir, ".config", "opencode", "opencode.json");
+}
+
 function isRegisteredInJson(configPath: string): boolean {
   if (!fs.existsSync(configPath)) return false;
   try {
     const parsed = JSON.parse(fs.readFileSync(configPath, "utf-8")) as { mcpServers?: Record<string, unknown> };
     return Boolean(parsed?.mcpServers && Object.prototype.hasOwnProperty.call(parsed.mcpServers, "codemode"));
+  } catch {
+    return false;
+  }
+}
+
+function isRegisteredInOpenCode(configPath: string): boolean {
+  if (!fs.existsSync(configPath)) return false;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(configPath, "utf-8")) as { mcp?: Record<string, unknown> };
+    return Boolean(parsed?.mcp && Object.prototype.hasOwnProperty.call(parsed.mcp, "codemode"));
+  } catch {
+    return false;
+  }
+}
+
+function isRegisteredInVsCode(configPath: string): boolean {
+  if (!fs.existsSync(configPath)) return false;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(configPath, "utf-8")) as { servers?: Record<string, unknown> };
+    return Boolean(parsed?.servers && Object.prototype.hasOwnProperty.call(parsed.servers, "codemode"));
   } catch {
     return false;
   }
@@ -107,6 +148,8 @@ export function detectMcpHosts(opts: HostDetectionOptions = {}): DetectedMcpHost
   const codexConfig = path.join(opts.codexDir || path.join(homeDir, ".codex"), "config.toml");
   const claudeConfig = getClaudeDesktopConfigPath(homeDir, platform, opts.appDataDir);
   const cursorConfig = path.join(homeDir, ".cursor", "mcp.json");
+  const openCodeConfig = getOpenCodeConfigPath(homeDir);
+  const vsCodeConfig = getVsCodeMcpConfigPath(homeDir, platform, opts.appDataDir);
 
   return [
     {
@@ -141,6 +184,22 @@ export function detectMcpHosts(opts: HostDetectionOptions = {}): DetectedMcpHost
       exists: fs.existsSync(cursorConfig),
       alreadyRegistered: isRegisteredInJson(cursorConfig),
     },
+    {
+      id: "opencode",
+      name: "OpenCode",
+      format: "opencode-json",
+      configPath: openCodeConfig,
+      exists: fs.existsSync(openCodeConfig),
+      alreadyRegistered: isRegisteredInOpenCode(openCodeConfig),
+    },
+    {
+      id: "vscode",
+      name: "VS Code",
+      format: "vscode-json",
+      configPath: vsCodeConfig,
+      exists: fs.existsSync(vsCodeConfig),
+      alreadyRegistered: isRegisteredInVsCode(vsCodeConfig),
+    },
   ];
 }
 
@@ -148,19 +207,74 @@ function formatTomlString(value: string): string {
   return JSON.stringify(value);
 }
 
-function buildCodexServerSection(binPath: string): string {
-  const normalizedBin = binPath.replace(/\\/g, "/");
-  return [
-    "[mcp_servers.codemode]",
-    `command = ${formatTomlString("node")}`,
-    `args = [${formatTomlString(normalizedBin)}, "mcp"]`,
-    "enabled = true",
-    "",
-  ].join("\n");
+function resolveNodeExecutable(useAbsoluteNode = false): string {
+  return useAbsoluteNode ? process.execPath : "node";
 }
 
-function upsertCodexTomlSection(rawToml: string, binPath: string): string {
-  const section = buildCodexServerSection(binPath);
+function buildCodexArgs(
+  binPath: string,
+  repoRoot: string,
+  existingArgs?: string[],
+): string[] {
+  const normalizedBin = binPath.replace(/\\/g, "/");
+  if (!Array.isArray(existingArgs) || existingArgs.length <= 2) {
+    return [normalizedBin, "mcp"];
+  }
+  const extraFlags = existingArgs.slice(2);
+  const updatedExtras: string[] = [];
+  for (let i = 0; i < extraFlags.length; i++) {
+    const token = extraFlags[i]!;
+    if (token === "--db" && i + 1 < extraFlags.length) {
+      const prevDb = extraFlags[i + 1]!;
+      const dbFileName = path.basename(prevDb) || "registry-codex.sqlite";
+      updatedExtras.push("--db", path.join(repoRoot, "data", dbFileName).replace(/\\/g, "/"));
+      i++;
+    } else {
+      updatedExtras.push(token);
+    }
+  }
+  return [normalizedBin, "mcp", ...updatedExtras];
+}
+
+function buildCodexServerSection(
+  binPath: string,
+  repoRoot: string,
+  nodeCmd: string,
+  existing?: {
+    args?: string[];
+    startup_timeout_sec?: number;
+    tool_timeout_sec?: number;
+  },
+): string {
+  const args = buildCodexArgs(binPath, repoRoot, existing?.args);
+  const lines = [
+    "[mcp_servers.codemode]",
+    `command = ${formatTomlString(nodeCmd)}`,
+    `args = [${args.map((a) => formatTomlString(a)).join(", ")}]`,
+    "enabled = true",
+  ];
+  if (typeof existing?.startup_timeout_sec === "number") {
+    lines.push(`startup_timeout_sec = ${existing.startup_timeout_sec}`);
+  }
+  if (typeof existing?.tool_timeout_sec === "number") {
+    lines.push(`tool_timeout_sec = ${existing.tool_timeout_sec}`);
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+
+function upsertCodexTomlSection(
+  rawToml: string,
+  binPath: string,
+  repoRoot: string,
+  nodeCmd: string,
+  existing?: {
+    args?: string[];
+    startup_timeout_sec?: number;
+    tool_timeout_sec?: number;
+  },
+): string {
+  const section = buildCodexServerSection(binPath, repoRoot, nodeCmd, existing);
   const headerRe = /^\[mcp_servers\.codemode\]\s*$/m;
   const match = headerRe.exec(rawToml);
   if (!match) {
@@ -183,9 +297,11 @@ export function registerCodeModeInHosts(opts: {
   hosts?: SupportedMcpHostId[];
   detection?: HostDetectionOptions;
   dryRun?: boolean;
+  useAbsoluteNode?: boolean;
 }): HostRegisterResult {
   const repoRoot = path.resolve(opts.repoRoot);
   const binPath = path.join(repoRoot, "bin", "mcp-codemode.mjs");
+  const nodeCmd = resolveNodeExecutable(opts.useAbsoluteNode);
   const detected = detectMcpHosts(opts.detection);
   const allowed = opts.hosts?.length ? new Set(opts.hosts) : null;
   const targets = detected.filter((h) => h.exists && (!allowed || allowed.has(h.id)));
@@ -198,7 +314,7 @@ export function registerCodeModeInHosts(opts: {
   for (const host of targets) {
     const raw = fs.readFileSync(host.configPath, "utf-8");
 
-    if (host.format === "json") {
+    if (host.format === "json" || host.format === "opencode-json" || host.format === "vscode-json") {
       let parsed: Record<string, unknown>;
       try {
         const value = JSON.parse(raw);
@@ -217,25 +333,87 @@ export function registerCodeModeInHosts(opts: {
         continue;
       }
 
-      const existingServers =
-        parsed.mcpServers && typeof parsed.mcpServers === "object" && !Array.isArray(parsed.mcpServers)
-          ? (parsed.mcpServers as Record<string, unknown>)
+      const containerKey =
+        host.format === "opencode-json"
+          ? "mcp"
+          : host.format === "vscode-json"
+            ? "servers"
+            : "mcpServers";
+
+      const existingContainer =
+        parsed[containerKey] && typeof parsed[containerKey] === "object" && !Array.isArray(parsed[containerKey])
+          ? (parsed[containerKey] as Record<string, unknown>)
           : {};
 
-      const desiredEntry = {
-        command: "node",
-        args: [binPath, "mcp"],
-      };
+      const currentEntry =
+        existingContainer.codemode &&
+        typeof existingContainer.codemode === "object" &&
+        !Array.isArray(existingContainer.codemode)
+          ? (existingContainer.codemode as Record<string, unknown>)
+          : undefined;
 
-      const currentEntry = existingServers.codemode as { command?: string; args?: string[] } | undefined;
-      if (
-        currentEntry &&
-        currentEntry.command === desiredEntry.command &&
-        Array.isArray(currentEntry.args) &&
-        currentEntry.args.length === 2 &&
-        currentEntry.args[0] === desiredEntry.args[0] &&
-        currentEntry.args[1] === desiredEntry.args[1]
-      ) {
+      let desiredEntry: Record<string, unknown>;
+      let alreadyMatches = false;
+
+      if (host.format === "opencode-json") {
+        const desiredCmd = [nodeCmd, binPath, "mcp"];
+        desiredEntry = {
+          ...(currentEntry ?? {}),
+          type: "local",
+          command: desiredCmd,
+          enabled: true,
+        };
+        const curCmd = currentEntry?.command;
+        alreadyMatches =
+          currentEntry?.type === "local" &&
+          currentEntry?.enabled === true &&
+          Array.isArray(curCmd) &&
+          curCmd.length === desiredCmd.length &&
+          curCmd.every((v, idx) => v === desiredCmd[idx]);
+      } else if (host.format === "vscode-json") {
+        const desiredArgs = [binPath, "mcp"];
+        desiredEntry = {
+          ...(currentEntry ?? {}),
+          type: "stdio",
+          command: nodeCmd,
+          args: desiredArgs,
+        };
+        const curArgs = currentEntry?.args;
+        alreadyMatches =
+          currentEntry?.type === "stdio" &&
+          currentEntry?.command === nodeCmd &&
+          Array.isArray(curArgs) &&
+          curArgs.length === desiredArgs.length &&
+          curArgs.every((v, idx) => v === desiredArgs[idx]);
+      } else {
+        const desiredArgs = [binPath, "mcp"];
+        const hasExternalCapWiki =
+          host.id === "gemini" &&
+          Object.prototype.hasOwnProperty.call(existingContainer, "capability-wiki");
+        const existingEnv =
+          currentEntry?.env && typeof currentEntry.env === "object" && !Array.isArray(currentEntry.env)
+            ? (currentEntry.env as Record<string, string>)
+            : undefined;
+        const desiredEnv = hasExternalCapWiki
+          ? { ...(existingEnv ?? {}), CODEMODE_CAPWIKI_MODE: "external" }
+          : existingEnv;
+        desiredEntry = {
+          ...(currentEntry ?? {}),
+          command: nodeCmd,
+          args: desiredArgs,
+          ...(desiredEnv ? { env: desiredEnv } : {}),
+        };
+        const curArgs = currentEntry?.args;
+        const envMatches = !hasExternalCapWiki || existingEnv?.CODEMODE_CAPWIKI_MODE === "external";
+        alreadyMatches =
+          currentEntry?.command === nodeCmd &&
+          envMatches &&
+          Array.isArray(curArgs) &&
+          curArgs.length === desiredArgs.length &&
+          curArgs.every((v, idx) => v === desiredArgs[idx]);
+      }
+
+      if (alreadyMatches) {
         results.push({
           hostId: host.id,
           configPath: host.configPath,
@@ -269,15 +447,20 @@ export function registerCodeModeInHosts(opts: {
 
       const merged = {
         ...parsed,
-        mcpServers: {
-          ...existingServers,
+        [containerKey]: {
+          ...existingContainer,
           codemode: desiredEntry,
         },
       };
       const serialized = `${JSON.stringify(merged, null, 2)}\n`;
       writeFileAtomic(host.configPath, serialized);
 
-      const verified = isRegisteredInJson(host.configPath);
+      const verified =
+        host.format === "opencode-json"
+          ? isRegisteredInOpenCode(host.configPath)
+          : host.format === "vscode-json"
+            ? isRegisteredInVsCode(host.configPath)
+            : isRegisteredInJson(host.configPath);
       results.push({
         hostId: host.id,
         configPath: host.configPath,
@@ -304,15 +487,27 @@ export function registerCodeModeInHosts(opts: {
         continue;
       }
 
-      const servers = parsed.mcp_servers as Record<string, { command?: string; args?: string[] }> | undefined;
-      const normalizedBin = binPath.replace(/\\/g, "/");
+      const servers = parsed.mcp_servers as
+        | Record<
+            string,
+            {
+              command?: string;
+              args?: string[];
+              startup_timeout_sec?: number;
+              tool_timeout_sec?: number;
+            }
+          >
+        | undefined;
       const current = servers?.codemode;
+      const desiredArgs = buildCodexArgs(binPath, repoRoot, current?.args);
+      const currentArgsNorm = Array.isArray(current?.args)
+        ? current.args.map((a) => a.replace(/\\/g, "/"))
+        : [];
       if (
         current &&
-        current.command === "node" &&
-        Array.isArray(current.args) &&
-        current.args[0]?.replace(/\\/g, "/") === normalizedBin &&
-        current.args[1] === "mcp"
+        current.command === nodeCmd &&
+        currentArgsNorm.length === desiredArgs.length &&
+        currentArgsNorm.every((v, idx) => v === desiredArgs[idx])
       ) {
         results.push({
           hostId: host.id,
@@ -335,7 +530,7 @@ export function registerCodeModeInHosts(opts: {
         continue;
       }
 
-      const updated = upsertCodexTomlSection(raw, binPath);
+      const updated = upsertCodexTomlSection(raw, binPath, repoRoot, nodeCmd, current);
       try {
         parseToml(updated);
       } catch (err) {
