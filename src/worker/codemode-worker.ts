@@ -8,6 +8,8 @@ interface Env {
   LOADER: any;
   BRIDGE_URL: string;
   BRIDGE_TOKEN: string;
+  REQUIRE_EXEC_AUTH?: string;
+  EXECUTION_MODE?: string;
 }
 
 interface NamespaceManifest {
@@ -240,12 +242,35 @@ function __wrapNamespace(nsObj, methodToCanonicalId, namespace) {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    const authRequired = String(env.REQUIRE_EXEC_AUTH ?? "").toLowerCase() === "true";
     if (request.method === "GET" && url.pathname === "/health") {
-      return Response.json({ ok: true, runtime: "cloudflare-workerd", hasLoader: Boolean(env.LOADER) });
+      return Response.json({
+        ok: true,
+        runtime: "cloudflare-workerd",
+        hasLoader: Boolean(env.LOADER),
+        executionMode: env.EXECUTION_MODE || "local",
+        authRequired,
+        hasBridgeUrl: Boolean(env.BRIDGE_URL && env.BRIDGE_URL.trim().length > 0),
+      });
     }
 
     if (request.method !== "POST" || url.pathname !== "/execute-code") {
       return Response.json({ error: "Not found" }, { status: 404 });
+    }
+
+    if (authRequired) {
+      const provided = request.headers.get("authorization") ?? "";
+      const expected = `Bearer ${env.BRIDGE_TOKEN ?? ""}`;
+      if (!env.BRIDGE_TOKEN || provided.length !== expected.length) {
+        return Response.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      let diff = 0;
+      for (let i = 0; i < expected.length; i++) {
+        diff |= provided.charCodeAt(i) ^ expected.charCodeAt(i);
+      }
+      if (diff !== 0) {
+        return Response.json({ error: "Unauthorized" }, { status: 401 });
+      }
     }
 
     const body = (await request.json()) as WorkerExecPayload;

@@ -24,3 +24,4 @@ wrangler.toml
 .dev.vars
 .codemode-setup-state.json
 .codemode-backups/
+.codemode-bridge.secret

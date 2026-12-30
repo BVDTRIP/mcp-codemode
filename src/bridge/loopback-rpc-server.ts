@@ -52,8 +52,14 @@ export async function startLoopbackBridge(deps: {
   router: ExecutionRouter;
   registry: McpRegistry;
   discovery?: CapabilityDiscoveryEngine;
+  bearerToken?: string;
+  port?: number;
+  host?: string;
 }): Promise<LoopbackBridgeHandle> {
-  const bearerToken = crypto.randomBytes(32).toString("hex");
+  const bearerToken =
+    typeof deps.bearerToken === "string" && deps.bearerToken.trim().length > 0
+      ? deps.bearerToken.trim()
+      : crypto.randomBytes(32).toString("hex");
   const expectedAuth = `Bearer ${bearerToken}`;
 
   const runMetrics = new Map<
@@ -78,6 +84,11 @@ export async function startLoopbackBridge(deps: {
     }
 
     const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (req.method === "GET" && reqUrl.pathname === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, bridge: "loopback-rpc" }));
+      return;
+    }
     if (req.method === "GET" && reqUrl.pathname === "/manifests") {
       const allowedParam = reqUrl.searchParams.get("allowed_servers");
       const allowedSet = allowedParam
@@ -432,13 +443,15 @@ export async function startLoopbackBridge(deps: {
     res.end(JSON.stringify({ ok: false, error: "Not found" }));
   });
 
+  const bindHost = deps.host ?? "127.0.0.1";
+  const bindPort = typeof deps.port === "number" && Number.isFinite(deps.port) ? deps.port : 0;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve());
+    server.listen(bindPort, bindHost, () => resolve());
   });
 
   const addr = server.address() as AddressInfo;
-  const url = `http://127.0.0.1:${addr.port}`;
+  const url = `http://${bindHost}:${addr.port}`;
 
   return {
     url,
