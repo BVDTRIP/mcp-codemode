@@ -1,4 +1,4 @@
-export type SetupMode = "local" | "cloud";
+export type SetupMode = "local" | "cloud" | "hybrid";
 
 export type StepStatus = "pending" | "completed" | "failed" | "skipped";
 

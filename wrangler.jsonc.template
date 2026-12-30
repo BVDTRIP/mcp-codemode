@@ -14,7 +14,9 @@
     }
   ],
   "vars": {
-    "BRIDGE_URL": "__CODEMODE_BRIDGE_URL__"
+    "BRIDGE_URL": "__CODEMODE_BRIDGE_URL__",
+    "EXECUTION_MODE": "__CODEMODE_EXECUTION_MODE__",
+    "REQUIRE_EXEC_AUTH": "true"
   }
   // Secrets (NEVER place in this file; provisioned via `wrangler secret put`):
   // - BRIDGE_TOKEN (256-bit Bearer token authenticating Worker -> Host RPC bridge)

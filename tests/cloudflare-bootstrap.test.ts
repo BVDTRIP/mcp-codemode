@@ -9,8 +9,10 @@ import {
   renderWranglerLocalConfig,
   runCloudflareBootstrap,
   runCloudflareTeardown,
+  validateBridgeUrl,
   type WranglerRunner,
 } from "../src/bootstrap/cloudflare-bootstrap.ts";
+import { readBridgeSecret } from "../src/security/bridge-secret.ts";
 
 function makeTempCfRepo(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-cf-test-"));
@@ -33,33 +35,53 @@ test("parseWhoamiOutput detects OAuth/API token auth and account ID", () => {
   assert.equal(unauth.authenticated, false);
 });
 
+test("validateBridgeUrl rejects placeholders, loopback, and non-HTTPS in hybrid mode", () => {
+  assert.equal(validateBridgeUrl("https://bridge.example.invalid", "hybrid").ok, false);
+  assert.equal(validateBridgeUrl("https://bridge.example.com", "hybrid").ok, false);
+  assert.equal(validateBridgeUrl("http://127.0.0.1:8787", "hybrid").ok, false);
+  assert.equal(validateBridgeUrl("http://bridge.mycompany.dev", "hybrid").ok, false);
+  assert.equal(validateBridgeUrl("", "hybrid").ok, false);
+
+  const validHybrid = validateBridgeUrl("https://bridge.mycompany.dev/", "hybrid");
+  assert.equal(validHybrid.ok, true);
+  assert.equal(validHybrid.normalizedUrl, "https://bridge.mycompany.dev");
+
+  // Cloud mode (stateless remote worker) allows omitted bridgeUrl
+  const validCloud = validateBridgeUrl(undefined, "cloud");
+  assert.equal(validCloud.ok, true);
+  assert.equal(validCloud.normalizedUrl, "");
+});
+
 test("renderWranglerLocalConfig is idempotent and backs up on change", () => {
   const tmp = makeTempCfRepo();
   try {
     const first = renderWranglerLocalConfig(tmp, {
       workerName: "codemode-test",
-      bridgeUrl: "https://bridge.example.com",
+      bridgeUrl: "https://bridge.mycompany.dev",
+      executionMode: "hybrid",
       accountId: "0123456789abcdef0123456789abcdef",
     });
     assert.equal(first.created, true);
     const content = fs.readFileSync(first.configPath, "utf-8");
     assert.ok(content.includes('"name": "codemode-test"'));
     assert.ok(content.includes('"binding": "LOADER"'));
+    assert.ok(content.includes('"REQUIRE_EXEC_AUTH": "true"'));
+    assert.ok(content.includes('"EXECUTION_MODE": "hybrid"'));
     assert.ok(!content.includes("__CODEMODE_WORKER_NAME__"));
 
-    // Second identical render is a no-op
     const second = renderWranglerLocalConfig(tmp, {
       workerName: "codemode-test",
-      bridgeUrl: "https://bridge.example.com",
+      bridgeUrl: "https://bridge.mycompany.dev",
+      executionMode: "hybrid",
       accountId: "0123456789abcdef0123456789abcdef",
     });
     assert.equal(second.created, false);
     assert.equal(second.updated, false);
 
-    // Changed config creates backup
     const third = renderWranglerLocalConfig(tmp, {
       workerName: "codemode-test-v2",
-      bridgeUrl: "https://bridge.example.com",
+      bridgeUrl: "https://bridge.mycompany.dev",
+      executionMode: "hybrid",
       accountId: "0123456789abcdef0123456789abcdef",
     });
     assert.equal(third.updated, true);
@@ -69,11 +91,42 @@ test("renderWranglerLocalConfig is idempotent and backs up on change", () => {
   }
 });
 
-test("runCloudflareBootstrap provisions secret via stdin, deploys, verifies /health, and never writes tokens to .env", async () => {
+test("runCloudflareBootstrap blocks placeholder bridgeUrl BEFORE calling wrangler secret/deploy", async () => {
   const tmp = makeTempCfRepo();
-  const calls: Array<{ args: string[]; hadInput: boolean }> = [];
-  const mockRunner: WranglerRunner = async (args, opts) => {
-    calls.push({ args, hadInput: Boolean(opts?.input) });
+  const calls: string[] = [];
+  const mockRunner: WranglerRunner = async (args) => {
+    calls.push(args[0]);
+    if (args[0] === "whoami") {
+      return {
+        ok: true,
+        stdout: "You are logged in with an API Token.\nAccount ID: aabbccddeeff00112233445566778899",
+        stderr: "",
+        exitCode: 0,
+      };
+    }
+    return { ok: true, stdout: "", stderr: "", exitCode: 0 };
+  };
+
+  try {
+    const res = await runCloudflareBootstrap({
+      repoRoot: tmp,
+      mode: "hybrid",
+      bridgeUrl: "https://bridge.example.invalid",
+      runner: mockRunner,
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.deployed, false);
+    assert.equal(res.healthVerified, false);
+    assert.ok(!calls.includes("secret"), "must not push secret when bridgeUrl is invalid");
+    assert.ok(!calls.includes("deploy"), "must not deploy when bridgeUrl is invalid");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("runCloudflareBootstrap fails closed when /health fails or workerUrl is missing", async () => {
+  const tmp = makeTempCfRepo();
+  const makeRunner = (deployStdout: string): WranglerRunner => async (args) => {
     if (args[0] === "whoami") {
       return {
         ok: true,
@@ -83,12 +136,63 @@ test("runCloudflareBootstrap provisions secret via stdin, deploys, verifies /hea
       };
     }
     if (args[0] === "secret") {
+      return { ok: true, stdout: "Success!", stderr: "", exitCode: 0 };
+    }
+    if (args[0] === "deploy") {
+      return { ok: true, stdout: deployStdout, stderr: "", exitCode: 0 };
+    }
+    return { ok: false, stdout: "", stderr: "unexpected", exitCode: 1 };
+  };
+
+  const failingFetch = (async () =>
+    new Response(JSON.stringify({ ok: false }), { status: 500 })) as unknown as typeof fetch;
+
+  try {
+    const badHealth = await runCloudflareBootstrap({
+      repoRoot: tmp,
+      mode: "cloud",
+      runner: makeRunner("Published codemode-orchestrator (https://codemode-orchestrator.mycompany.workers.dev)"),
+      fetchFn: failingFetch,
+    });
+    assert.equal(badHealth.ok, false);
+    assert.equal(badHealth.deployed, true);
+    assert.equal(badHealth.healthVerified, false);
+
+    const missingUrl = await runCloudflareBootstrap({
+      repoRoot: tmp,
+      mode: "cloud",
+      runner: makeRunner("Published codemode-orchestrator (no url emitted)"),
+      fetchFn: failingFetch,
+    });
+    assert.equal(missingUrl.ok, false);
+    assert.equal(missingUrl.deployed, true);
+    assert.equal(missingUrl.healthVerified, false);
+    assert.equal(missingUrl.workerUrl, undefined);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("runCloudflareBootstrap syncs shared BRIDGE_TOKEN to .codemode-bridge.secret and verifies /health", async () => {
+  const tmp = makeTempCfRepo();
+  let pushedSecret = "";
+  const mockRunner: WranglerRunner = async (args, opts) => {
+    if (args[0] === "whoami") {
+      return {
+        ok: true,
+        stdout: "You are logged in with an API Token.\nAccount ID: aabbccddeeff00112233445566778899",
+        stderr: "",
+        exitCode: 0,
+      };
+    }
+    if (args[0] === "secret") {
+      pushedSecret = (opts?.input ?? "").trim();
       return { ok: true, stdout: "Success! Uploaded secret BRIDGE_TOKEN", stderr: "", exitCode: 0 };
     }
     if (args[0] === "deploy") {
       return {
         ok: true,
-        stdout: "Published codemode-orchestrator (https://codemode-orchestrator.example.workers.dev)",
+        stdout: "Published codemode-orchestrator (https://codemode-orchestrator.mycompany.workers.dev)",
         stderr: "",
         exitCode: 0,
       };
@@ -105,20 +209,24 @@ test("runCloudflareBootstrap provisions secret via stdin, deploys, verifies /hea
   try {
     const res = await runCloudflareBootstrap({
       repoRoot: tmp,
+      mode: "hybrid",
       workerName: "codemode-orchestrator",
-      bridgeUrl: "https://bridge.example.com",
+      bridgeUrl: "https://bridge.mycompany.dev",
       runner: mockRunner,
       fetchFn: mockFetch,
     });
     assert.equal(res.ok, true);
+    assert.equal(res.deployed, true);
     assert.equal(res.healthVerified, true);
-    assert.equal(res.workerUrl, "https://codemode-orchestrator.example.workers.dev");
-    assert.ok(calls.some((c) => c.args[0] === "secret" && c.hadInput));
+    assert.equal(res.workerUrl, "https://codemode-orchestrator.mycompany.workers.dev");
+    assert.equal(pushedSecret.length, 64);
+    assert.equal(readBridgeSecret(tmp), pushedSecret, "local .codemode-bridge.secret must match pushed BRIDGE_TOKEN");
 
     const envContent = fs.readFileSync(path.join(tmp, ".env"), "utf-8");
-    assert.ok(!envContent.includes("CLOUDFLARE_API_TOKEN=ey"), "API token must not be written to .env");
+    assert.ok(!envContent.includes(pushedSecret), "BRIDGE_TOKEN must not be written into .env");
+    assert.ok(envContent.includes("CODEMODE_CF_WORKER_URL=https://codemode-orchestrator.mycompany.workers.dev"));
+    assert.ok(envContent.includes("CODEMODE_EXECUTION_MODE=hybrid"));
 
-    // Teardown without matching worker name must be blocked
     const blocked = await runCloudflareTeardown({
       repoRoot: tmp,
       confirmWorkerName: "wrong-name",

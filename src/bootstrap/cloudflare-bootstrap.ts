@@ -1,10 +1,10 @@
-import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { backupFileBeforeModify } from "./state-manager.ts";
 import { ensureLocalEnvFile, parseEnvFile } from "./config-manager.ts";
+import { resolveOrCreateBridgeSecret } from "../security/bridge-secret.ts";
 import type { CloudflareResourceStatus } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
@@ -128,9 +128,71 @@ export function getCloudflareResourceMatrix(repoRoot: string): CloudflareResourc
   ];
 }
 
+const PLACEHOLDER_BRIDGE_HOSTS = new Set([
+  "localhost",
+  "127.0.0.1",
+  "::1",
+  "[::1]",
+  "0.0.0.0",
+  "example.com",
+  "example.org",
+  "example.net",
+  "bridge.example.com",
+  "bridge.example.invalid",
+]);
+
+export function validateBridgeUrl(
+  rawUrl: string | undefined,
+  mode: "cloud" | "hybrid",
+): { ok: boolean; normalizedUrl?: string; error?: string } {
+  const trimmed = (rawUrl ?? "").trim();
+  if (!trimmed) {
+    if (mode === "cloud") {
+      return { ok: true, normalizedUrl: "" };
+    }
+    return {
+      ok: false,
+      error:
+        "Hybrid Mode requires an explicit HTTPS bridge URL (e.g., via Cloudflare Tunnel: --bridge-url https://bridge.yourdomain.tld).",
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: `Invalid bridge URL '${trimmed}'. Must be a valid https:// URL.` };
+  }
+
+  if (parsed.protocol !== "https:") {
+    return {
+      ok: false,
+      error: `Bridge URL '${trimmed}' must use https:// (found '${parsed.protocol}').`,
+    };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (
+    PLACEHOLDER_BRIDGE_HOSTS.has(host) ||
+    host.endsWith(".invalid") ||
+    host.endsWith(".example") ||
+    host.endsWith(".example.com") ||
+    host.endsWith(".example.org") ||
+    host.endsWith(".example.net") ||
+    host.endsWith(".localhost")
+  ) {
+    return {
+      ok: false,
+      error: `Bridge URL '${trimmed}' points to a placeholder or loopback host ('${host}'). Configure a real HTTPS Tunnel endpoint before deploying.`,
+    };
+  }
+
+  return { ok: true, normalizedUrl: parsed.toString().replace(/\/+$/, "") };
+}
+
 export function renderWranglerLocalConfig(
   repoRoot: string,
-  params: { workerName: string; bridgeUrl: string; accountId?: string },
+  params: { workerName: string; bridgeUrl: string; executionMode?: "cloud" | "hybrid"; accountId?: string },
 ): { configPath: string; created: boolean; updated: boolean; backupPath?: string } {
   const templatePath = path.join(repoRoot, "wrangler.jsonc.template");
   const targetPath = path.join(repoRoot, "wrangler.local.jsonc");
@@ -138,7 +200,8 @@ export function renderWranglerLocalConfig(
 
   let rendered = template
     .replaceAll("__CODEMODE_WORKER_NAME__", params.workerName)
-    .replaceAll("__CODEMODE_BRIDGE_URL__", params.bridgeUrl);
+    .replaceAll("__CODEMODE_BRIDGE_URL__", params.bridgeUrl)
+    .replaceAll("__CODEMODE_EXECUTION_MODE__", params.executionMode ?? "hybrid");
 
   if (params.accountId) {
     rendered = rendered.replace(
@@ -163,6 +226,7 @@ export function renderWranglerLocalConfig(
 
 export interface CloudflareBootstrapOptions {
   repoRoot: string;
+  mode?: "cloud" | "hybrid";
   workerName?: string;
   bridgeUrl?: string;
   accountId?: string;
@@ -175,11 +239,14 @@ export interface CloudflareBootstrapOptions {
 export interface CloudflareBootstrapResult {
   ok: boolean;
   dryRun: boolean;
+  mode: "cloud" | "hybrid";
   auth: CloudflareAuthStatus;
   workerName: string;
   wranglerConfigPath?: string;
   workerUrl?: string;
+  deployed: boolean;
   healthVerified: boolean;
+  bridgeSecretPath?: string;
   steps: Array<{ step: string; ok: boolean; detail: string }>;
   error?: string;
 }
@@ -194,18 +261,53 @@ export async function runCloudflareBootstrap(
   const envPath = path.join(opts.repoRoot, ".env");
   const envValues = fs.existsSync(envPath) ? parseEnvFile(fs.readFileSync(envPath, "utf-8")).values : {};
 
+  const rawBridgeUrl =
+    opts.bridgeUrl ??
+    process.env.CODEMODE_CF_BRIDGE_URL ??
+    envValues.CODEMODE_CF_BRIDGE_URL ??
+    "";
+  const resolvedMode: "cloud" | "hybrid" =
+    opts.mode ?? (rawBridgeUrl.trim().length > 0 ? "hybrid" : "cloud");
+
   const workerName =
     opts.workerName ||
     process.env.CODEMODE_CF_WORKER_NAME ||
     envValues.CODEMODE_CF_WORKER_NAME ||
     DEFAULT_WORKER_NAME;
-  const bridgeUrl =
-    opts.bridgeUrl ||
-    process.env.CODEMODE_CF_BRIDGE_URL ||
-    envValues.CODEMODE_CF_BRIDGE_URL ||
-    "https://bridge.example.invalid";
 
-  // 1. Verify Wrangler authentication
+  // 1. Validate Bridge URL BEFORE touching Wrangler or remote resources
+  const bridgeValidation = validateBridgeUrl(rawBridgeUrl, resolvedMode);
+  if (!bridgeValidation.ok) {
+    steps.push({
+      step: "bridge-url-validation",
+      ok: false,
+      detail: bridgeValidation.error ?? "Invalid bridge URL.",
+    });
+    return {
+      ok: false,
+      dryRun: Boolean(opts.dryRun),
+      mode: resolvedMode,
+      auth: { authenticated: false, authMethod: "none", rawSummary: "" },
+      workerName,
+      deployed: false,
+      healthVerified: false,
+      steps,
+      error: bridgeValidation.error ?? "Invalid bridge URL.",
+    };
+  }
+  const bridgeUrl = bridgeValidation.normalizedUrl ?? "";
+  steps.push({
+    step: "bridge-url-validation",
+    ok: true,
+    detail:
+      resolvedMode === "hybrid"
+        ? `Validated HTTPS bridge URL (${bridgeUrl}).`
+        : bridgeUrl
+          ? `Cloud mode with optional HTTPS bridge URL (${bridgeUrl}).`
+          : "Cloud mode (stateless remote Worker without local bridge).",
+  });
+
+  // 2. Verify Wrangler authentication
   const whoami = await runner(["whoami"], { cwd: opts.repoRoot, timeoutMs: 20_000 });
   const auth = parseWhoamiOutput(whoami.stdout + "\n" + whoami.stderr);
   const resolvedAccountId =
@@ -224,8 +326,10 @@ export async function runCloudflareBootstrap(
     return {
       ok: false,
       dryRun: Boolean(opts.dryRun),
+      mode: resolvedMode,
       auth,
       workerName,
+      deployed: false,
       healthVerified: false,
       steps,
       error: "Cloudflare authentication required.",
@@ -237,7 +341,7 @@ export async function runCloudflareBootstrap(
     detail: `Authenticated via ${auth.authMethod}${resolvedAccountId ? ` (account ${resolvedAccountId.slice(0, 6)}...${resolvedAccountId.slice(-4)})` : ""}.`,
   });
 
-  // 2. Ensure worker bundle exists
+  // 3. Ensure worker bundle exists
   const bundlePath = path.join(opts.repoRoot, "dist", "codemode-worker.mjs");
   if (!fs.existsSync(bundlePath)) {
     steps.push({
@@ -248,8 +352,10 @@ export async function runCloudflareBootstrap(
     return {
       ok: false,
       dryRun: Boolean(opts.dryRun),
+      mode: resolvedMode,
       auth,
       workerName,
+      deployed: false,
       healthVerified: false,
       steps,
       error: "Worker bundle missing.",
@@ -261,22 +367,25 @@ export async function runCloudflareBootstrap(
     steps.push({
       step: "dry-run-plan",
       ok: true,
-      detail: `Would render wrangler.local.jsonc (worker=${workerName}), push BRIDGE_TOKEN secret via stdin, deploy with --config wrangler.local.jsonc, and verify GET /health. No remote mutations performed.`,
+      detail: `Would render wrangler.local.jsonc (worker=${workerName}, mode=${resolvedMode}), sync shared BRIDGE_TOKEN to .codemode-bridge.secret and Cloudflare secret, deploy, and require verified GET /health. No remote mutations performed.`,
     });
     return {
       ok: true,
       dryRun: true,
+      mode: resolvedMode,
       auth,
       workerName,
+      deployed: false,
       healthVerified: false,
       steps,
     };
   }
 
-  // 3. Render idempotent wrangler.local.jsonc (never modifies DNS/domains)
+  // 4. Render idempotent wrangler.local.jsonc (never modifies DNS/domains)
   const rendered = renderWranglerLocalConfig(opts.repoRoot, {
     workerName,
     bridgeUrl,
+    executionMode: resolvedMode,
     accountId: resolvedAccountId,
   });
   steps.push({
@@ -289,14 +398,14 @@ export async function runCloudflareBootstrap(
         : `Reused existing compatible ${rendered.configPath}`,
   });
 
-  // 4. Provision BRIDGE_TOKEN secret without storing plaintext in versioned files
-  const bridgeToken =
-    process.env.CODEMODE_CF_BRIDGE_TOKEN ||
-    envValues.CODEMODE_CF_BRIDGE_TOKEN ||
-    crypto.randomBytes(32).toString("hex");
+  // 5. Provision shared BRIDGE_TOKEN secret (synchronized with local .codemode-bridge.secret)
+  const sharedSecret = resolveOrCreateBridgeSecret(
+    opts.repoRoot,
+    process.env.CODEMODE_CF_BRIDGE_TOKEN || envValues.CODEMODE_CF_BRIDGE_TOKEN,
+  );
   const secretPut = await runner(
     ["secret", "put", "BRIDGE_TOKEN", "--config", rendered.configPath],
-    { cwd: opts.repoRoot, input: `${bridgeToken}\n`, timeoutMs: 30_000 },
+    { cwd: opts.repoRoot, input: `${sharedSecret.token}\n`, timeoutMs: 30_000 },
   );
   if (!secretPut.ok) {
     steps.push({
@@ -307,17 +416,24 @@ export async function runCloudflareBootstrap(
     return {
       ok: false,
       dryRun: false,
+      mode: resolvedMode,
       auth,
       workerName,
       wranglerConfigPath: rendered.configPath,
+      deployed: false,
       healthVerified: false,
+      bridgeSecretPath: sharedSecret.secretPath,
       steps,
       error: "Failed to configure Worker secret BRIDGE_TOKEN.",
     };
   }
-  steps.push({ step: "wrangler-secret", ok: true, detail: "BRIDGE_TOKEN secret configured on Cloudflare Worker." });
+  steps.push({
+    step: "wrangler-secret",
+    ok: true,
+    detail: `BRIDGE_TOKEN secret configured on Cloudflare Worker and synced to local gitignored ${path.basename(sharedSecret.secretPath)}.`,
+  });
 
-  // 5. Deploy Worker (idempotent: updates existing worker by name, never duplicates)
+  // 6. Deploy Worker (idempotent: updates existing worker by name, never duplicates)
   const deploy = await runner(["deploy", "--config", rendered.configPath], {
     cwd: opts.repoRoot,
     timeoutMs: 90_000,
@@ -331,61 +447,81 @@ export async function runCloudflareBootstrap(
     return {
       ok: false,
       dryRun: false,
+      mode: resolvedMode,
       auth,
       workerName,
       wranglerConfigPath: rendered.configPath,
+      deployed: false,
       healthVerified: false,
+      bridgeSecretPath: sharedSecret.secretPath,
       steps,
       error: "Cloudflare Worker deploy failed.",
     };
   }
 
-  const urlMatch = (deploy.stdout + "\n" + deploy.stderr).match(/https:\/\/[a-z0-9-]+\.[a-z0-9.-]+\.workers\.dev/i);
+  const urlMatch = (deploy.stdout + "\n" + deploy.stderr).match(
+    /https:\/\/[a-z0-9-]+\.[a-z0-9.-]+\.workers\.dev/i,
+  );
   const workerUrl = urlMatch?.[0];
+  const deployed = true;
   steps.push({
     step: "wrangler-deploy",
     ok: true,
-    detail: workerUrl ? `Deployed Worker to ${workerUrl}` : `Deployed Worker '${workerName}'.`,
+    detail: workerUrl ? `Deployed Worker to ${workerUrl}` : `Deployed Worker '${workerName}' (no workers.dev URL emitted).`,
   });
 
-  // 6. Verify /health endpoint
+  // 7. Fail-closed /health verification (deployed !== verified)
   let healthVerified = false;
-  if (workerUrl) {
+  let healthError: string | undefined;
+  if (!workerUrl) {
+    healthError =
+      "Worker deployed, but Wrangler did not emit a verifiable workers.dev URL. Cannot mark deployment verified.";
+    steps.push({ step: "worker-health", ok: false, detail: healthError });
+  } else {
     try {
       const resp = await fetchFn(`${workerUrl}/health`);
       const body = (await resp.json()) as { ok?: boolean; runtime?: string };
       healthVerified = resp.ok && body?.ok === true;
+      if (!healthVerified) {
+        healthError = `Health endpoint ${workerUrl}/health returned HTTP ${resp.status} (ok=${String(body?.ok)}).`;
+      }
       steps.push({
         step: "worker-health",
         ok: healthVerified,
         detail: healthVerified
           ? `Verified ${workerUrl}/health (runtime=${body.runtime ?? "cloudflare-workerd"}).`
-          : `Health endpoint returned HTTP ${resp.status}.`,
+          : healthError!,
       });
     } catch (err) {
-      steps.push({
-        step: "worker-health",
-        ok: false,
-        detail: `Health check error: ${err instanceof Error ? err.message : String(err)}`,
-      });
+      healthError = `Health check error for ${workerUrl}/health: ${err instanceof Error ? err.message : String(err)}`;
+      steps.push({ step: "worker-health", ok: false, detail: healthError });
     }
   }
 
-  // 7. Persist non-secret local metadata to .env (never writes API tokens)
-  ensureLocalEnvFile(opts.repoRoot, {
-    CODEMODE_CF_WORKER_NAME: workerName,
-    ...(resolvedAccountId ? { CLOUDFLARE_ACCOUNT_ID: resolvedAccountId } : {}),
-  });
+  // 8. Persist non-secret local metadata to .env ONLY when health is verified (never writes tokens)
+  if (healthVerified && workerUrl) {
+    ensureLocalEnvFile(opts.repoRoot, {
+      CODEMODE_EXECUTION_MODE: resolvedMode,
+      CODEMODE_CF_WORKER_NAME: workerName,
+      CODEMODE_CF_WORKER_URL: workerUrl,
+      ...(bridgeUrl ? { CODEMODE_CF_BRIDGE_URL: bridgeUrl } : {}),
+      ...(resolvedAccountId ? { CLOUDFLARE_ACCOUNT_ID: resolvedAccountId } : {}),
+    });
+  }
 
   return {
-    ok: true,
+    ok: deployed && Boolean(workerUrl) && healthVerified,
     dryRun: false,
+    mode: resolvedMode,
     auth,
     workerName,
     wranglerConfigPath: rendered.configPath,
     workerUrl,
+    deployed,
     healthVerified,
+    bridgeSecretPath: sharedSecret.secretPath,
     steps,
+    ...(healthVerified ? {} : { error: healthError ?? "Deployment health verification failed." }),
   };
 }
 
