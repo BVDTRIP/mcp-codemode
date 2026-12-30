@@ -36,8 +36,32 @@ def should_include_other_runtimes(client: str | None) -> bool:
     return norm in _OTHER_RUNTIME_CLIENTS
 
 
-def get_roots(*, include_other_runtimes=False):
-    return list(ROOTS) + (list(OTHER_RUNTIME_ROOTS) if include_other_runtimes else [])
+def _resolve_vault_root(vault=None) -> Path | None:
+    if vault is not None:
+        return Path(vault).resolve()
+    env_vault = (os.environ.get("ACW_VAULT_ROOT") or os.environ.get("ACW_VAULT") or "").strip()
+    if env_vault:
+        return Path(env_vault).resolve()
+    return None
+
+
+def get_vault_and_bundled_roots(*, vault=None) -> list[tuple[str, Path]]:
+    extra: list[tuple[str, Path]] = []
+    vault_root = _resolve_vault_root(vault)
+    if vault_root is not None:
+        extra.append(("inactive_store", vault_root / "inactive-skills"))
+        extra.append(("vault_skills", vault_root / "skills"))
+    bundled_raw = (os.environ.get("ACW_BUNDLED_SKILLS_DIR") or "").strip()
+    if bundled_raw:
+        extra.append(("bundled_skills", Path(bundled_raw).resolve()))
+    return extra
+
+
+def get_roots(*, include_other_runtimes=False, vault=None):
+    combined = list(ROOTS) + get_vault_and_bundled_roots(vault=vault)
+    if include_other_runtimes:
+        combined.extend(OTHER_RUNTIME_ROOTS)
+    return combined
 
 CATALOGS = [
     ("cold_index", home / ".agents/cold-skills/INDEX.md"),
@@ -103,7 +127,7 @@ def compute_fingerprint(roots=None, catalogs=None, *, include_other_runtimes=Fal
     """Fast deterministic recursive fingerprint of skill roots and catalog files."""
     active_roots = get_roots(include_other_runtimes=include_other_runtimes) if roots is None else roots
     active_catalogs = CATALOGS if catalogs is None else catalogs
-    fp = {"roots": {}, "catalogs": {}, "source_rules": 3}
+    fp = {"roots": {}, "catalogs": {}, "source_rules": 4}
     for label, root in active_roots:
         fp["roots"][label] = _root_fingerprint(Path(root))
     for label, cat in active_catalogs:
@@ -242,11 +266,20 @@ def ensure_fresh_inventory(
     effective_include_other = bool(include_other_runtimes)
     if roots is None and not effective_include_other and any(label in prev_roots for label in other_labels):
         effective_include_other = True
-    active_roots = get_roots(include_other_runtimes=effective_include_other) if roots is None else roots
+    active_roots = (
+        get_roots(include_other_runtimes=effective_include_other, vault=vault)
+        if roots is None
+        else roots
+    )
     other_roots_covered = (
         roots is not None
-        or not effective_include_other
-        or all(label in prev_roots for label in other_labels)
+        or (
+            all(label in prev_roots for label, _ in active_roots)
+            and (
+                not effective_include_other
+                or all(label in prev_roots for label in other_labels)
+            )
+        )
     )
     if (
         not effective_force

@@ -83,8 +83,11 @@ export interface OrchestratorOptions {
   isolateAction?: "audit" | "apply" | "restore";
   geminiDir?: string;
   codexDir?: string;
+  homeDir?: string;
   keepDirectServers?: string[];
   skillSourceDirs?: string[];
+  inactiveSkillsDir?: string;
+  /** @deprecated Alias of inactiveSkillsDir kept for backwards compatibility. */
   coldSkillsDir?: string;
   keepSkills?: string[];
   runShell?: (cmd: string, args: string[], cwd: string) => Promise<{ ok: boolean; output: string }>;
@@ -173,69 +176,78 @@ export async function runLifecycle(opts: OrchestratorOptions): Promise<{
     const action = opts.isolateAction ?? "audit";
     const stateDir = path.join(repoRoot, ".codemode-backups", "host-isolation");
     const codexStateDir = path.join(repoRoot, ".codemode-backups", "codex-host-isolation");
-    const home = process.env.USERPROFILE || process.env.HOME || "";
-    const hasGemini = opts.geminiDir
-      ? fs.existsSync(path.join(opts.geminiDir, "config", "mcp_config.json"))
+    const home = opts.homeDir ?? (process.env.USERPROFILE || process.env.HOME || "");
+    const effectiveGeminiDir = opts.geminiDir ?? (opts.homeDir ? path.join(opts.homeDir, ".gemini") : undefined);
+    const effectiveCodexDir = opts.codexDir ?? (opts.homeDir ? path.join(opts.homeDir, ".codex") : undefined);
+    const hasGemini = effectiveGeminiDir
+      ? fs.existsSync(path.join(effectiveGeminiDir, "config", "mcp_config.json"))
       : fs.existsSync(path.join(home, ".gemini", "config", "mcp_config.json"));
-    const hasCodex = opts.codexDir
-      ? fs.existsSync(path.join(opts.codexDir, "config.toml"))
+    const hasCodex = effectiveCodexDir
+      ? fs.existsSync(path.join(effectiveCodexDir, "config.toml"))
       : fs.existsSync(path.join(home, ".codex", "config.toml"));
 
     if (action === "audit") {
-      const mcpAudit = hasGemini ? auditHostClientExposure({ geminiDir: opts.geminiDir }) : null;
-      const codexAudit = hasCodex ? auditCodexHostExposure({ codexDir: opts.codexDir }) : null;
+      const mcpAudit = hasGemini ? auditHostClientExposure({ geminiDir: effectiveGeminiDir }) : null;
+      const codexAudit = hasCodex ? auditCodexHostExposure({ codexDir: effectiveCodexDir }) : null;
       const skillAudit = auditSkillContextIsolation({
         repoRoot,
+        homeDir: opts.homeDir,
         sourceDirs: opts.skillSourceDirs,
+        inactiveSkillsDir: opts.inactiveSkillsDir,
         coldSkillsDir: opts.coldSkillsDir,
         keepSkills: opts.keepSkills,
       });
+      const harnessSummary = skillAudit.detectedHarnesses.length
+        ? skillAudit.detectedHarnesses.map((h) => `${h.harness}(${h.activeSkillCount})`).join(", ")
+        : "none";
       return {
         ok: true,
         command: "isolate",
-        summary: `Context isolation audit: ${mcpAudit ? `${mcpAudit.exposedServersCount} Gemini MCPs` : "no Gemini config"}, ${codexAudit ? `${codexAudit.enabledUserMcpCount} Codex MCPs` : "no Codex config"} + ${skillAudit.offloadCandidates.length} host skill(s) ready to offload to CapWiki (~${skillAudit.estimatedPromptTokensSaved} prompt tokens saved).`,
+        summary: `Context isolation audit: ${mcpAudit ? `${mcpAudit.exposedServersCount} Gemini MCPs` : "no Gemini config"}, ${codexAudit ? `${codexAudit.enabledUserMcpCount} Codex MCPs` : "no Codex config"}; harnesses [${harnessSummary}], ${skillAudit.activeSkillsCount} active skill(s) (${skillAudit.offloadCandidates.length} ready to offload), ${skillAudit.inactiveSkillsCount} inactive skill(s) in CapWiki (~${skillAudit.estimatedPromptTokensSaved} prompt tokens saved).`,
         details: { action, mcpAudit, codexAudit, skillAudit },
       };
     }
 
     if (action === "restore") {
       const mcpRestore = hasGemini
-        ? restoreHostContextIsolation({ geminiDir: opts.geminiDir, stateDir })
+        ? restoreHostContextIsolation({ geminiDir: effectiveGeminiDir, stateDir })
         : { restoredFilesCount: 0 };
       const codexRestore =
         hasCodex && fs.existsSync(codexStateDir)
-          ? restoreCodexHostIsolation({ codexDir: opts.codexDir, stateDir: codexStateDir })
+          ? restoreCodexHostIsolation({ codexDir: effectiveCodexDir, stateDir: codexStateDir })
           : { restored: false, configPath: "" };
       const skillRestore = restoreSkillContextIsolation(repoRoot);
       return {
         ok: true,
         command: "isolate",
-        summary: `Restored host context: ${mcpRestore.restoredFilesCount} Gemini file(s), ${codexRestore.restored ? 1 : 0} Codex file(s), ${skillRestore.restoredCount} skill(s).`,
+        summary: `Restored host context: ${mcpRestore.restoredFilesCount} Gemini file(s), ${codexRestore.restored ? 1 : 0} Codex file(s), ${skillRestore.restoredCount} active skill(s).`,
         details: { action, mcpRestore, codexRestore, skillRestore },
       };
     }
 
     // action === "apply"
     if (opts.dryRun) {
-      const mcpAudit = hasGemini ? auditHostClientExposure({ geminiDir: opts.geminiDir }) : null;
-      const codexAudit = hasCodex ? auditCodexHostExposure({ codexDir: opts.codexDir }) : null;
+      const mcpAudit = hasGemini ? auditHostClientExposure({ geminiDir: effectiveGeminiDir }) : null;
+      const codexAudit = hasCodex ? auditCodexHostExposure({ codexDir: effectiveCodexDir }) : null;
       const skillAudit = auditSkillContextIsolation({
         repoRoot,
+        homeDir: opts.homeDir,
         sourceDirs: opts.skillSourceDirs,
+        inactiveSkillsDir: opts.inactiveSkillsDir,
         coldSkillsDir: opts.coldSkillsDir,
         keepSkills: opts.keepSkills,
       });
       return {
         ok: true,
         command: "isolate",
-        summary: "Context isolation dry-run: would isolate Gemini & Codex host MCPs into Code Mode (4-tool surface) and offload non-pinned skills into CapWiki cold storage.",
+        summary: `Context isolation dry-run: would isolate host MCPs into Code Mode (4-tool surface) and offload ${skillAudit.offloadCandidates.length} active skill(s) to CapWiki inactive store (${skillAudit.inactiveSkillsDir}).`,
         details: { dryRun: true, action, mcpAudit, codexAudit, skillAudit },
       };
     }
 
     const mcpApplied = hasGemini
       ? applyHostContextIsolation({
-          geminiDir: opts.geminiDir,
+          geminiDir: effectiveGeminiDir,
           stateDir,
           gatewayRepoRoot: repoRoot,
           directPassthroughServers: opts.keepDirectServers,
@@ -243,23 +255,46 @@ export async function runLifecycle(opts: OrchestratorOptions): Promise<{
       : null;
     const codexApplied = hasCodex
       ? applyCodexHostIsolation({
-          codexDir: opts.codexDir,
+          codexDir: effectiveCodexDir,
           stateDir: codexStateDir,
           directMcpServers: opts.keepDirectServers,
         })
       : null;
     const skillApplied = applySkillContextIsolation({
       repoRoot,
+      homeDir: opts.homeDir,
       sourceDirs: opts.skillSourceDirs,
+      inactiveSkillsDir: opts.inactiveSkillsDir,
       coldSkillsDir: opts.coldSkillsDir,
       keepSkills: opts.keepSkills,
     });
 
+    // Post-offload CapWiki search verification across bundled + inactive skill dirs
+    const verifyStore = new NativeCapWikiStore({
+      repoRoot,
+      skillDirs: [path.join(repoRoot, "skills"), skillApplied.inactiveSkillsDir],
+    });
+    const missingFromCapWiki: string[] = [];
+    for (const movedName of skillApplied.movedSkills) {
+      const hits = verifyStore.search(movedName, 10);
+      if (!hits.some((h) => h.name.toLowerCase() === movedName.toLowerCase())) {
+        missingFromCapWiki.push(movedName);
+      }
+    }
+    const capwikiVerification = {
+      ok: missingFromCapWiki.length === 0,
+      verifiedCount: skillApplied.movedSkills.length - missingFromCapWiki.length,
+      totalMoved: skillApplied.movedSkills.length,
+      missing: missingFromCapWiki,
+      pythonIndexRefreshed: skillApplied.capwikiIndexRefreshed,
+    };
+
+    const harnessNames = skillApplied.detectedHarnesses.map((h) => h.harness);
     return {
-      ok: true,
+      ok: capwikiVerification.ok,
       command: "isolate",
-      summary: `Unified context isolation applied: Gemini ${mcpApplied ? `${mcpApplied.before.exposedServersCount} -> ${mcpApplied.after.exposedServersCount}` : "n/a"}, Codex ${codexApplied ? `${codexApplied.before.enabledUserMcpCount} -> ${codexApplied.after.enabledUserMcpCount}` : "n/a"}; ${skillApplied.movedCount} skill(s) moved out of host context into CapWiki.`,
-      details: { action, mcpApplied, codexApplied, skillApplied },
+      summary: `Unified context isolation applied: Gemini ${mcpApplied ? `${mcpApplied.before.exposedServersCount} -> ${mcpApplied.after.exposedServersCount}` : "n/a"}, Codex ${codexApplied ? `${codexApplied.before.enabledUserMcpCount} -> ${codexApplied.after.enabledUserMcpCount}` : "n/a"}; ${skillApplied.movedCount} active skill(s) offloaded to CapWiki inactive store across [${harnessNames.join(", ") || "none"}] (CapWiki verified ${capwikiVerification.verifiedCount}/${capwikiVerification.totalMoved}).`,
+      details: { action, mcpApplied, codexApplied, skillApplied, capwikiVerification },
     };
   }
 

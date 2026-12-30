@@ -53,6 +53,7 @@ import {
 } from "../daemon/local-daemon.ts";
 import { CODEOPS_SERVER_ID, createCodeOpsProvider } from "../native/codeops/index.ts";
 import { CAPWIKI_SERVER_ID, createCapWikiProvider } from "../native/capwiki/index.ts";
+import { resolveCapWikiSkillDirs } from "../native/capwiki/skill-store.ts";
 import { registerNativeProviderIntoRegistry } from "../native/native-provider.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -293,8 +294,14 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
     const hasVendoredPython = fs.existsSync(venvPython) && fs.existsSync(mcpServerScript);
 
     const registerNativeCapWiki = () => {
+      const baseSkillDirs = resolveCapWikiSkillDirs(resolvedRepoRoot);
+      const inactiveSkillsDir = path.resolve(resolvedRepoRoot, "data", "capwiki", "inactive-skills");
+      const mergedSkillDirs = baseSkillDirs.includes(inactiveSkillsDir)
+        ? baseSkillDirs
+        : [...baseSkillDirs, inactiveSkillsDir];
       capWikiProvider = createCapWikiProvider({
         repoRoot: resolvedRepoRoot,
+        skillDirs: mergedSkillDirs,
       });
       connectionManager.registerNativeProvider(capWikiProvider, {
         timeoutMs: capWikiEnrich?.timeoutMs,
@@ -311,6 +318,18 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
         ? path.resolve(resolvedRepoRoot, rawVaultRoot)
         : path.join(resolvedRepoRoot, "data", "capwiki");
       fs.mkdirSync(path.join(vaultRoot, "skills"), { recursive: true });
+      fs.mkdirSync(path.join(vaultRoot, "inactive-skills"), { recursive: true });
+      const bundledSkillsDir = path.join(resolvedRepoRoot, "skills");
+
+      const vendoredEnv: Record<string, string> = {
+        PYTHONUTF8: "1",
+        PYTHONIOENCODING: "utf-8",
+        ACW_VAULT_ROOT: vaultRoot,
+        ACW_CLIENT: process.env.ACW_CLIENT ?? "antigravity",
+      };
+      if (fs.existsSync(bundledSkillsDir)) {
+        vendoredEnv.ACW_BUNDLED_SKILLS_DIR = bundledSkillsDir;
+      }
 
       const vendoredConfig: ServerConnectionConfig = {
         serverId: CAPWIKI_SERVER_ID,
@@ -320,12 +339,7 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
         command: venvPython,
         args: ["-B", mcpServerScript],
         cwd: vendorCwd,
-        env: {
-          PYTHONUTF8: "1",
-          PYTHONIOENCODING: "utf-8",
-          ACW_VAULT_ROOT: vaultRoot,
-          ACW_CLIENT: process.env.ACW_CLIENT ?? "antigravity",
-        },
+        env: vendoredEnv,
         originSource: "codemode-vendored-capwiki",
         verificationClass: "VERIFIED_WORKING",
         authMode: "none",
