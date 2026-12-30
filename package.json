@@ -24,9 +24,10 @@
     "isolate:restore": "node scripts/setup.mjs isolate --action restore",
     "build:worker": "node scripts/build-worker.mjs",
     "test": "node --import tsx --test tests/*.test.ts",
-    "test:bootstrap": "node --import tsx --test tests/bootstrap-lifecycle.test.ts tests/cloudflare-bootstrap.test.ts tests/capwiki-native.test.ts tests/context-isolation-e2e.test.ts tests/security-hygiene.test.ts",
+    "test:bootstrap": "node --import tsx --test tests/bootstrap-lifecycle.test.ts tests/bootstrap-cross-platform.test.ts tests/bootstrap-recovery.test.ts tests/bridge-auth-sync.test.ts tests/cloudflare-bootstrap.test.ts tests/execution-modes-e2e.test.ts tests/capwiki-native.test.ts tests/context-isolation-e2e.test.ts tests/host-registrar.test.ts tests/security-hygiene.test.ts",
     "typecheck": "tsc --noEmit",
-    "audit:security": "node scripts/security-audit.mjs"
+    "audit:security": "node scripts/security-audit.mjs",
+    "register-hosts": "node scripts/setup.mjs register-hosts"
   },
   "dependencies": {
     "@cloudflare/codemode": "^0.5.11",

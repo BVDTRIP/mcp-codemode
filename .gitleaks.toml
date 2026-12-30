@@ -1,0 +1,9 @@
+title = "Code Mode Foundation Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Resolved synthetic redactor unit-test fixtures in initial commit d325608 (fixed in 30e0955, GitHub alerts #1-#2 resolved as used_in_tests)"
+commits = ["d325608250876a5256d904bc8d782ba8d8f0745a"]
+paths = ['''^tests/runtime-limits-and-redaction\.test\.ts$''']

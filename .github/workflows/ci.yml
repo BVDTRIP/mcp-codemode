@@ -10,20 +10,46 @@ permissions:
   contents: read
 
 jobs:
+  security-supply-chain:
+    name: Secret Scanning, Git History & Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Code Mode security, Git history & release pack audit
+        run: node scripts/security-audit.mjs --scan-history --check-pack
+
+      - name: Dependency vulnerability audit (high+)
+        run: npm audit --audit-level=high
+
   verify:
-    name: Build, Test & Security Audit (${{ matrix.os }})
+    name: Build, Full Tests & Clean-Room Setup (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
           cache: "npm"
@@ -31,8 +57,9 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Security & secret hygiene audit
-        run: npm run audit:security
+      - name: Validate POSIX installer syntax (Unix)
+        if: runner.os != 'Windows'
+        run: sh -n setup.sh
 
       - name: TypeScript typecheck
         run: npm run typecheck
@@ -40,16 +67,23 @@ jobs:
       - name: Build Cloudflare workerd Worker bundle
         run: npm run build:worker
 
-      - name: Run bootstrap, Cloudflare & security tests (zero CF creds required)
+      - name: Run bootstrap, Cloudflare, 3-mode, host & recovery tests
         run: npm run test:bootstrap
 
-      - name: Run core workerd & gateway tests
-        run: node --import tsx --test tests/codemode-workerd.test.ts tests/codeops-gateway-e2e.test.ts tests/execution.test.ts tests/discovery.test.ts tests/native-provider.test.ts
+      - name: Run full test suite (npm test)
+        run: npm test
 
-      - name: Validate clean-room setup & doctor (Local Mode)
+      - name: Validate clean-room setup, doctor & idempotency (Unix)
+        if: runner.os != 'Windows'
         run: |
-          node scripts/setup.mjs setup --mode local --non-interactive --skip-install --json
-          node scripts/setup.mjs doctor --json
+          ./setup.sh setup --mode local --non-interactive --skip-install --json
+          ./setup.sh doctor --json
+          ./setup.sh setup --mode local --non-interactive --skip-install --json
 
-      - name: Validate idempotency (second setup run)
-        run: node scripts/setup.mjs setup --mode local --non-interactive --skip-install --json
+      - name: Validate clean-room setup, doctor & idempotency (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\setup.ps1 -Command setup -Mode local -NonInteractive -Json
+          .\setup.ps1 -Command doctor -Json
+          .\setup.ps1 -Command setup -Mode local -NonInteractive -Json
