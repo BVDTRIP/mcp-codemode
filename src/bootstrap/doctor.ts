@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { inspectCapWikiBackend } from "./capwiki-bootstrap.ts";
 import { loadDotEnvIntoProcess, validateConfiguration } from "./config-manager.ts";
 import { getCloudflareResourceMatrix } from "./cloudflare-bootstrap.ts";
 import { inspectMcpIntegrations } from "./mcp-integrations.ts";
@@ -168,6 +169,23 @@ export async function runDoctor(
     severity: "critical",
     message: `${enabledCount}/${integrations.length} catalog MCP integrations enabled (core codeops ${coreOk ? "ready" : "missing"}).`,
     durationMs: Date.now() - t5,
+  });
+
+  // 5.5 CapWiki backend & isolated venv readiness
+  const t55 = Date.now();
+  const capwikiStatus = inspectCapWikiBackend(repoRoot);
+  const venvBroken = fs.existsSync(capwikiStatus.venvDir) && !capwikiStatus.venvReady;
+  checks.push({
+    id: "capwiki:backend",
+    category: "mcp",
+    ok: !venvBroken,
+    severity: venvBroken ? "warning" : "info",
+    message:
+      capwikiStatus.backend === "python-10-tools"
+        ? `CapWiki backend=${capwikiStatus.backend} (venv ready, vault=${capwikiStatus.vaultReady ? "ready" : "missing"}, python=${capwikiStatus.pythonVersion ?? "detected"}).`
+        : `CapWiki backend=${capwikiStatus.backend} (${venvBroken ? "venv present but smoke check failed" : capwikiStatus.pythonAvailable ? `Python ${capwikiStatus.pythonVersion} available; run setup/repair to enable python-10-tools` : "Python >= 3.12 unavailable; native fallback active"}, vault=${capwikiStatus.vaultReady ? "ready" : "not initialized"}).`,
+    durationMs: Date.now() - t55,
+    remediation: venvBroken ? "Run `npm run repair` to rebuild .venv-capwiki." : undefined,
   });
 
   // 6. Cloudflare resource matrix summary

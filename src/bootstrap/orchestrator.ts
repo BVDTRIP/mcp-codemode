@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { bootstrapCapWikiEngine, removeLocalCapWikiVenv } from "./capwiki-bootstrap.ts";
 import {
   getCloudflareResourceMatrix,
   runCloudflareBootstrap,
@@ -303,6 +304,10 @@ export async function runLifecycle(opts: OrchestratorOptions): Promise<{
     const preserved: string[] = [];
 
     if (!opts.dryRun) {
+      const capwikiRemoved = removeLocalCapWikiVenv(repoRoot);
+      for (const removedPath of capwikiRemoved.paths) {
+        removed.push(path.relative(repoRoot, removedPath).replace(/\\/g, "/"));
+      }
       for (const rel of managedDirs) {
         const full = path.join(repoRoot, rel);
         if (fs.existsSync(full)) {
@@ -457,6 +462,34 @@ export async function runLifecycle(opts: OrchestratorOptions): Promise<{
       };
       recordStep(repoRoot, state, "configuration", "completed", {
         message: `Validated profile '${validation.activeProfile}' (${path.basename(validation.serversConfigPath)}); CapWiki ${capwikiMode} (${state.capwiki.indexedSkills} skills indexed).`,
+      });
+    }
+  }
+
+  // Step 3.5: Isolated CapWiki Python Engine Bootstrap (graceful fallback to native-4-tools)
+  if (!shouldSkip("capwiki-engine")) {
+    const capwikiBoot = await bootstrapCapWikiEngine({
+      repoRoot,
+      dryRun: opts.dryRun,
+      skipInstall: opts.skipInstall,
+      force: isRepair,
+    });
+    if (opts.dryRun) {
+      recordStep(repoRoot, state, "capwiki-engine", "skipped", {
+        message: capwikiBoot.message,
+      });
+    } else {
+      state.capwiki = {
+        mode: state.capwiki?.mode ?? "native",
+        backend: capwikiBoot.backend,
+        venvPython: capwikiBoot.venvPython,
+        vaultRoot: capwikiBoot.vaultRoot,
+        pythonVersion: capwikiBoot.pythonVersion,
+        skillDirs: state.capwiki?.skillDirs ?? [],
+        indexedSkills: state.capwiki?.indexedSkills ?? 0,
+      };
+      recordStep(repoRoot, state, "capwiki-engine", "completed", {
+        message: `${capwikiBoot.backend}: ${capwikiBoot.message}`,
       });
     }
   }

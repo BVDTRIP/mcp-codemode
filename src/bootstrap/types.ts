@@ -30,9 +30,34 @@ export interface SetupState {
   };
   capwiki?: {
     mode: "native" | "external";
+    backend?: "python-10-tools" | "native-4-tools";
+    venvPython?: string;
+    vaultRoot?: string;
+    pythonVersion?: string;
     skillDirs: string[];
     indexedSkills: number;
   };
+}
+
+export interface CapWikiBootstrapStatus {
+  ok: boolean;
+  mode: "python_venv" | "native_fallback" | "dry_run";
+  backend: "python-10-tools" | "native-4-tools";
+  pythonAvailable: boolean;
+  pythonCommand?: string;
+  pythonVersion?: string;
+  hasUv: boolean;
+  installer?: "uv" | "venv" | "reused" | "none";
+  venvDir: string;
+  venvPython: string;
+  vaultRoot: string;
+  skillsDir: string;
+  vendorDir: string;
+  reused?: boolean;
+  dryRun?: boolean;
+  smokeCheckPassed: boolean;
+  message: string;
+  error?: string;
 }
 
 export interface PreflightCheck {
