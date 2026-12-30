@@ -88,7 +88,9 @@ function withTimeout<T>(
     if (signal && onAbort) {
       signal.addEventListener("abort", onAbort, { once: true });
     }
-    const clampedMs = Number.isFinite(ms) ? Math.min(Math.max(Math.trunc(ms), 1), 300_000) : 30_000;
+    let clampedMs = Number.isFinite(ms) ? Math.trunc(ms) : 30_000;
+    if (clampedMs < 1) clampedMs = 1;
+    if (clampedMs > 300_000) clampedMs = 300_000;
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;

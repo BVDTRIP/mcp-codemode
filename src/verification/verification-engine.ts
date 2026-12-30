@@ -987,9 +987,9 @@ export class VerificationEngine {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           const rawTimeout = ctx.timeoutMs ?? this.defaultTimeoutMs;
-          const timeoutMs = Number.isFinite(rawTimeout)
-            ? Math.min(Math.max(Math.trunc(rawTimeout), 1), 15_000)
-            : 15_000;
+          let timeoutMs = Number.isFinite(rawTimeout) ? Math.trunc(rawTimeout) : 15_000;
+          if (timeoutMs < 1) timeoutMs = 1;
+          if (timeoutMs > 15_000) timeoutMs = 15_000;
           const result = await Promise.race([
             verifier.verify({ ...ctx, timeoutMs }),
             new Promise<VerifierOutput>((_, reject) => {

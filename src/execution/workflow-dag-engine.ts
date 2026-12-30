@@ -342,10 +342,12 @@ export class WorkflowDagEngine {
 
       const timeoutController = new AbortController();
       let timedOut = false;
-      const clampedTimeout =
-        effectiveTimeout && Number.isFinite(effectiveTimeout) && effectiveTimeout > 0
-          ? Math.min(Math.max(Math.trunc(effectiveTimeout), 1), 300_000)
-          : undefined;
+      let clampedTimeout: number | undefined;
+      if (effectiveTimeout && Number.isFinite(effectiveTimeout) && effectiveTimeout > 0) {
+        clampedTimeout = Math.trunc(effectiveTimeout);
+        if (clampedTimeout < 1) clampedTimeout = 1;
+        if (clampedTimeout > 300_000) clampedTimeout = 300_000;
+      }
       const timer = clampedTimeout
         ? setTimeout(() => {
             timedOut = true;
