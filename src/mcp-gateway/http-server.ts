@@ -221,9 +221,9 @@ export async function startHttpCodeModeServer(
       let body: unknown;
       try {
         body = await readJsonBody(req);
-      } catch (err) {
+      } catch {
         res.writeHead(400, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+        res.end(JSON.stringify({ error: "Invalid JSON request body" }));
         return;
       }
 
@@ -294,9 +294,9 @@ export async function startHttpCodeModeServer(
         const result = await orchestrateTurn(input, { runtime });
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(result));
-      } catch (err) {
+      } catch {
         res.writeHead(400, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+        res.end(JSON.stringify({ error: "Orchestration request failed" }));
       }
       return;
     }
@@ -342,9 +342,9 @@ export async function startHttpCodeModeServer(
         const approved = runtime.policyEngine.approveExecution(executionId);
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(approved));
-      } catch (err) {
+      } catch {
         res.writeHead(400, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+        res.end(JSON.stringify({ error: "Approval request failed" }));
       }
       return;
     }

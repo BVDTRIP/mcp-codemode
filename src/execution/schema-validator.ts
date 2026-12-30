@@ -6,19 +6,19 @@ const Ajv2019 = require("ajv/dist/2019");
 const Ajv2020 = require("ajv/dist/2020");
 
 const ajv07 = new AjvDraft07({
-  allErrors: true,
+  allErrors: false,
   strict: false,
   validateFormats: false,
 });
 
 const ajv2019 = new Ajv2019({
-  allErrors: true,
+  allErrors: false,
   strict: false,
   validateFormats: false,
 });
 
 const ajv2020 = new Ajv2020({
-  allErrors: true,
+  allErrors: false,
   strict: false,
   validateFormats: false,
 });

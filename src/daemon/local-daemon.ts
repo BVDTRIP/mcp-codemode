@@ -348,7 +348,7 @@ export async function startLocalDaemon(opts: LocalDaemonOptions = {}): Promise<L
         void transport?.close();
         void mcpServer?.close();
         if (!res.headersSent) {
-          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+          sendJson(res, 500, { error: "Internal server error" });
         } else {
           res.end();
         }
@@ -364,8 +364,8 @@ export async function startLocalDaemon(opts: LocalDaemonOptions = {}): Promise<L
     let body: Record<string, unknown>;
     try {
       body = await readJsonBody(req);
-    } catch (err) {
-      sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+    } catch {
+      sendJson(res, 400, { error: "Invalid JSON request body" });
       return;
     }
 
@@ -502,7 +502,7 @@ export async function startLocalDaemon(opts: LocalDaemonOptions = {}): Promise<L
           sendJson(res, 200, explanation);
         } catch (err) {
           if (err instanceof CoordinatorError && err.code === "SESSION_OWNERSHIP_DENIED") {
-            sendJson(res, 403, { error: err.message, code: err.code });
+            sendJson(res, 403, { error: "Session ownership denied", code: err.code });
             return;
           }
           throw err;
@@ -613,8 +613,8 @@ export async function startLocalDaemon(opts: LocalDaemonOptions = {}): Promise<L
       }
 
       sendJson(res, 404, { error: "Not found" });
-    } catch (err) {
-      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    } catch {
+      sendJson(res, 500, { error: "Internal server error" });
     }
   });
 

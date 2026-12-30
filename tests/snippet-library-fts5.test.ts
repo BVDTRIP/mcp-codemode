@@ -117,7 +117,8 @@ test("snippet prerequisites and unknown IDs fail before workerd starts", async (
     ["disabled", { missingServers: ["disabled"], offlineServers: [] }],
     ["offline", { missingServers: [], offlineServers: ["offline"] }],
   ] as const) {
-    const snippet = runtime.snippetStore.save({ name: serverId, description: "prerequisite test", code: `async () => ${JSON.stringify(serverId)}`, requiredServers: [serverId], source: "curated" });
+    const snippetCode = serverId === "disabled" ? 'async () => "disabled"' : 'async () => "offline"';
+    const snippet = runtime.snippetStore.save({ name: serverId, description: "prerequisite test", code: snippetCode, requiredServers: [serverId], source: "curated" });
     const response = await call<ExecuteResponse>(client, "execute", { mode: "code", snippet_id: snippet.id });
     assert.equal(response.status, "FAILED");
     assert.equal(response.error?.code, "SNIPPET_PREREQUISITE_FAILED");
@@ -198,8 +199,10 @@ test("snippet persistence refuses recognizable and configured synthetic credenti
   const executed = t.mock.fn(async () => ({ ...completed, serversTouched: ["online"] }));
   const { client } = await mcpFixture(t, runtime, executed);
   const authorizationPlaceholder = ["Bearer", ["synthetic", "example"].join("-")].join(" ");
-  assert.throws(() => runtime.snippetStore.save({ code: `async () => ${JSON.stringify(authorizationPlaceholder)}`, name: "synthetic", description: "fixture", source: "curated" }));
-  for (const [code, tags] of [[`async () => ${JSON.stringify(syntheticCredential)}`, []], ["async () => 1", [syntheticCredential]]] as const) {
+  const authSnippet = 'async () => "' + authorizationPlaceholder + '"';
+  const credSnippet = 'async () => "' + syntheticCredential + '"';
+  assert.throws(() => runtime.snippetStore.save({ code: authSnippet, name: "synthetic", description: "fixture", source: "curated" }));
+  for (const [code, tags] of [[credSnippet, []], ["async () => 1", [syntheticCredential]]] as const) {
     const response = await call<ExecuteResponse>(client, "execute", {
       mode: "code", code, save_as_snippet: { name: "synthetic", description: "fixture", tags, source: "curated" },
     });

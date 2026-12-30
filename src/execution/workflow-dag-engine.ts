@@ -342,13 +342,16 @@ export class WorkflowDagEngine {
 
       const timeoutController = new AbortController();
       let timedOut = false;
-      const timer =
-        effectiveTimeout && effectiveTimeout > 0
-          ? setTimeout(() => {
-              timedOut = true;
-              timeoutController.abort(new Error(`Node '${params.step.id}' timed out after ${effectiveTimeout}ms`));
-            }, effectiveTimeout)
+      const clampedTimeout =
+        effectiveTimeout && Number.isFinite(effectiveTimeout) && effectiveTimeout > 0
+          ? Math.min(Math.max(Math.trunc(effectiveTimeout), 1), 300_000)
           : undefined;
+      const timer = clampedTimeout
+        ? setTimeout(() => {
+            timedOut = true;
+            timeoutController.abort(new Error(`Node '${params.step.id}' timed out after ${clampedTimeout}ms`));
+          }, clampedTimeout)
+        : undefined;
 
       const { signal, cleanup } = combineSignals([params.workflowSignal, timeoutController.signal]);
       try {

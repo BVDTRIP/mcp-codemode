@@ -128,6 +128,8 @@ test("Unified context isolation extracts MCPs -> Code Mode & skills -> CapWiki, 
     );
 
     // 3. Verify offloaded skill is live & communicating inside Code Mode workerd <-> CapWiki!
+    const prevCapWikiMode = process.env.CODEMODE_CAPWIKI_MODE;
+    process.env.CODEMODE_CAPWIKI_MODE = "native";
     const runtime = await createGatewayRuntime({
       dbPath: path.join(env.root, "registry.sqlite"),
       auditLogPath: path.join(env.root, "audit.jsonl"),
@@ -154,6 +156,8 @@ test("Unified context isolation extracts MCPs -> Code Mode & skills -> CapWiki, 
       assert.equal(data.contentOk, true, "offloaded skill SKILL.md must be loadable via CapWiki inside Code Mode");
     } finally {
       await runtime.close();
+      if (prevCapWikiMode === undefined) delete process.env.CODEMODE_CAPWIKI_MODE;
+      else process.env.CODEMODE_CAPWIKI_MODE = prevCapWikiMode;
     }
 
     // 4. Restore byte-for-byte

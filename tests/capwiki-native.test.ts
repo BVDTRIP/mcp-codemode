@@ -53,6 +53,8 @@ test("Native CapWiki provider indexes bundled skills, searches multi-domain, and
 });
 
 test("Native CapWiki <-> Code Mode workerd bridge communicates end-to-end", async () => {
+  const prevCapWikiMode = process.env.CODEMODE_CAPWIKI_MODE;
+  process.env.CODEMODE_CAPWIKI_MODE = "native";
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-capwiki-e2e-"));
   try {
     const runtime = await createGatewayRuntime({
@@ -90,6 +92,8 @@ test("Native CapWiki <-> Code Mode workerd bridge communicates end-to-end", asyn
       await runtime.close();
     }
   } finally {
+    if (prevCapWikiMode === undefined) delete process.env.CODEMODE_CAPWIKI_MODE;
+    else process.env.CODEMODE_CAPWIKI_MODE = prevCapWikiMode;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

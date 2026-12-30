@@ -88,12 +88,13 @@ function withTimeout<T>(
     if (signal && onAbort) {
       signal.addEventListener("abort", onAbort, { once: true });
     }
+    const clampedMs = Number.isFinite(ms) ? Math.min(Math.max(Math.trunc(ms), 1), 300_000) : 30_000;
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
       cleanup();
-      reject(new Error(`${label} timed out after ${ms}ms`));
-    }, ms);
+      reject(new Error(`${label} timed out after ${clampedMs}ms`));
+    }, clampedMs);
     timer.unref?.();
     promise.then(
       (v) => {

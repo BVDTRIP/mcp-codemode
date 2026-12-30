@@ -13,6 +13,8 @@ function makeTempDir(prefix: string): string {
 }
 
 test("local mode executes inside local Miniflare workerd and reaches native CapWiki", async () => {
+  const prevCapWikiMode = process.env.CODEMODE_CAPWIKI_MODE;
+  process.env.CODEMODE_CAPWIKI_MODE = "native";
   const tmp = makeTempDir("cm-mode-local-");
   const rt = await createGatewayRuntime({
     dbPath: path.join(tmp, "registry.sqlite"),
@@ -32,6 +34,8 @@ test("local mode executes inside local Miniflare workerd and reaches native CapW
     assert.ok(((res.data as any)?.count ?? 0) >= 1);
   } finally {
     await rt.close();
+    if (prevCapWikiMode === undefined) delete process.env.CODEMODE_CAPWIKI_MODE;
+    else process.env.CODEMODE_CAPWIKI_MODE = prevCapWikiMode;
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

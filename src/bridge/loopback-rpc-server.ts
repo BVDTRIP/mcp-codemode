@@ -354,11 +354,11 @@ export async function startLoopbackBridge(deps: {
                 };
               }
             }
-          } catch (err) {
+          } catch {
             results[index] = {
               index,
               ok: false,
-              error: redactText(err instanceof Error ? err.message : String(err)),
+              error: "RPC invocation failed",
             };
           } finally {
             const nextCount = (activeRpcCounts.get(parentExecId) ?? 1) - 1;
@@ -433,8 +433,8 @@ export async function startLoopbackBridge(deps: {
           .map(({ sourceFile: _sf, ...rest }) => rest);
         const bounded = boundExecutionPayload(redactSecrets(safe), 64 * 1024);
         send(200, { ok: true, data: bounded.value });
-      } catch (err) {
-        send(500, { ok: false, error: redactText(err instanceof Error ? err.message : String(err)) });
+      } catch {
+        send(500, { ok: false, error: "Discovery request failed" });
       }
       return;
     }
