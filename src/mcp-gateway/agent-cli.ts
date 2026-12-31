@@ -5,7 +5,6 @@ import type { GatewayRuntime } from "./cli-runtime.ts";
 import { orchestrateTurn } from "../discovery/orchestrate-turn.ts";
 import { CoordinatorError } from "../orchestration/agent-coordinator.ts";
 import { AgentTraceStore } from "../observability/trace-store.ts";
-import { ExecutionGovernor } from "../governor/index.ts";
 import { redactSecrets } from "../security/redactor.ts";
 import { formatCliOutput, resolveCliOutputFormat } from "../formatting/output-formatter.ts";
 import type { AgentContext, VerificationOptions, WorkflowStepInput } from "../types.ts";
@@ -54,7 +53,7 @@ export const AGENT_BRIEF_SPEC = {
     context: "Inspect schema/payload token economy, snippets, tool knowledge, shared context",
     diagnostics: "Detect duplicate calls, failure clusters, timeouts, and P50/P95/P99 latency",
     audit: "Chronological redacted audit & policy timeline (--export <path>)",
-    governor: "Inspect/manage Execution Governor: status, facts, prune <serverId>, unprune <serverId>",
+    governor: "Inspect Adaptive Agent Governor: status, facts, accounting, audit, ingest, prune, unprune",
     tui: "Interactive native terminal operations workspace (TTY only, or --snapshot)",
   },
 } as const;
@@ -619,7 +618,8 @@ export async function executeAgentCliCommand(
   }
 
   if (subcmd === "governor") {
-    const governor = runtime.governor ?? new ExecutionGovernor(runtime.registry.db);
+    const governor = runtime.governor;
+    if (!governor) return formatError("GOVERNOR_UNAVAILABLE", "Adaptive Agent Governor could not initialize.", "Check the gateway startup log.", 1);
     const action = positionals[0] ?? "status";
     const projectId = (getFlag("--project") ?? process.env.CODEMODE_PROJECT_ID ?? "default").trim() || "default";
 
@@ -630,7 +630,7 @@ export async function executeAgentCliCommand(
     }
 
     if (action === "facts") {
-      const facts = governor.facts.getProjectFacts(projectId);
+      const facts = governor.experience.listFacts(projectId, { includeInactive: true });
       return formatOk(facts, 0, compact, rest);
     }
 
@@ -660,18 +660,59 @@ export async function executeAgentCliCommand(
         return formatError(
           "MISSING_REQUIRED_ARGUMENT",
           "serverId is required for 'governor unprune'.",
-          "Run: mcp-codemode governor unprune <serverId> [--project <id>] [--json]",
+          "Run: mcp-codemode governor unprune <serverId> [--project <id>] [--capability <capId>] [--json]",
           2,
         );
       }
-      const unpruned = governor.pruner.unpruneServer(projectId, serverId);
-      return formatOk({ ok: unpruned, serverId, projectId }, 0, compact, rest);
+      const capabilityId = getFlag("--capability");
+      const ok = capabilityId
+        ? governor.optimizer.restoreCapability(projectId, serverId, capabilityId)
+        : governor.optimizer.restoreServer(projectId, serverId);
+      return formatOk({ ok, serverId, projectId, ...(capabilityId ? { capabilityId } : {}) }, 0, compact, rest);
+    }
+
+    if (action === "accounting") {
+      const summary = governor.accounting.getSummary(projectId);
+      return formatOk({ ok: true, projectId, ...summary }, 0, compact, rest);
+    }
+
+    if (action === "audit") {
+      const reAudit = governor.optimizer.reAudit(projectId);
+      const visibility = governor.ingestor.getHostVisibilityReport(projectId);
+      return formatOk({ ok: true, projectId, audit: reAudit, visibility }, 0, compact, rest);
+    }
+
+    if (action === "ingest") {
+      if (!governor.isObserving()) {
+        return formatError("GOVERNOR_DISABLED", "Observation is disabled.", "Enable active or observe_only mode before importing events.", 1);
+      }
+      const host = positionals[1] ?? getFlag("--host");
+      const payloadRaw = positionals[2] ?? getFlag("--payload");
+      if (!host) {
+        return formatError("MISSING_REQUIRED_ARGUMENT", "host is required for 'governor ingest'.", "Run: mcp-codemode governor ingest --host <claude-code|opencode|antigravity|codex|generic> --payload <json> [--project <id>] [--json]", 2);
+      }
+      if (!payloadRaw) {
+        return formatError("MISSING_REQUIRED_ARGUMENT", "payload is required for 'governor ingest'.", "Pass --payload '<json>'.", 2);
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(payloadRaw);
+      } catch (err) {
+        return formatError("INVALID_JSON_PAYLOAD", err instanceof Error ? err.message : String(err), "Pass valid JSON --payload.", 2);
+      }
+      const defaults = { projectId, sessionId: `ingest_${host}_${Date.now()}` };
+      const event = governor.ingestor.parseHostHookPayload(host as any, parsed, defaults);
+      if (!event) {
+        return formatError("INGEST_PARSE_FAILED", `Could not parse host hook payload for host '${host}'.`, "Provide a valid hook payload with capability_id/event_id.", 2);
+      }
+      const result = governor.ingestor.ingest(event);
+      return formatOk({ ok: result.accepted, duplicate: result.duplicate, event }, 0, compact, rest);
     }
 
     return formatError(
       "UNKNOWN_GOVERNOR_ACTION",
       `Unsupported governor action '${action}'.`,
-      "Usage: mcp-codemode governor <status|facts|prune|unprune> [--project <id>] [--reason <text>] [--json]",
+      "Usage: mcp-codemode governor <status|facts|accounting|audit|ingest|prune|unprune> [--project <id>] [--json]",
       2,
     );
   }

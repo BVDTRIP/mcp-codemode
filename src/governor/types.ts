@@ -93,3 +93,207 @@ export interface GovernorStatusSnapshot {
   pruneProposals: PruneProposal[];
   recentLoopEvents: number;
 }
+
+export type GovernorMode = "active" | "observe_only" | "disabled";
+
+export interface GovernorExperienceConfig {
+  enabled: boolean;
+  maxFacts: number;
+  maxTokens: number;
+  minConfirmations: number;
+  decayGamma: number;
+  contradictionLambda: number;
+}
+
+export interface GovernorResourceOptimizerConfig {
+  enabled: boolean;
+  minSessions: number;
+  minPrompts: number;
+  rareUseThreshold: number;
+  protectedServers: string[];
+}
+
+export interface GovernorExecutionGuardConfig {
+  enabled: boolean;
+  thresholds: GovernorThresholds;
+  readLoopRepeatThreshold: number;
+  maxNudges: number;
+}
+
+export interface GovernorContextOptimizerConfig {
+  enabled: boolean;
+  largePayloadTokens: number;
+  duplicateWindowSize: number;
+}
+
+export interface GovernorAccountingConfig {
+  enabled: boolean;
+}
+
+export interface GovernorJudgeConfig {
+  enabled: boolean;
+  maxCostUsdPerSession: number;
+  minIntervalCalls: number;
+}
+
+export interface GovernorConfig {
+  mode: GovernorMode;
+  experience: GovernorExperienceConfig;
+  resourceOptimizer: GovernorResourceOptimizerConfig;
+  executionGuard: GovernorExecutionGuardConfig;
+  contextOptimizer: GovernorContextOptimizerConfig;
+  accounting: GovernorAccountingConfig;
+  judge: GovernorJudgeConfig;
+}
+
+export type FactScope = "global" | "project" | "session";
+
+export type FactLifecycleState =
+  | "candidate"
+  | "verified"
+  | "active"
+  | "decayed"
+  | "invalidated";
+
+export interface FactDetector {
+  kind: "regex" | "capability_error" | "target_pattern";
+  pattern: string;
+  capabilityPrefix?: string;
+}
+
+export interface ExperienceFact extends DistilledFact {
+  scope: FactScope;
+  state: FactLifecycleState;
+  detector?: FactDetector;
+  confirmations: number;
+  contradictions: number;
+  capabilityRevision?: number;
+  version: number;
+}
+
+export type RestrictionLevel =
+  | "discovery_exclude"
+  | "context_exclude"
+  | "disabled"
+  | "auth_revoked";
+
+export interface CapabilityOptimizationProposal {
+  projectId: string;
+  serverId: string;
+  capabilityId?: string;
+  targetKind: "server" | "capability";
+  recommendedLevel: RestrictionLevel;
+  reason: string;
+  sessionsObserved: number;
+  promptsObserved: number;
+  uses: number;
+  estimatedSchemaTokensSaved: number;
+}
+
+export interface TokenEstimate {
+  bytes: number;
+  chars: number;
+  tokens: number;
+  method: "tokenizer" | "heuristic_cl100k_approx";
+  isEstimate: boolean;
+}
+
+export interface ContextAnalysisResult {
+  tokenEstimate: TokenEstimate;
+  isDuplicatePayload: boolean;
+  duplicateOfHash?: string;
+  isOversized: boolean;
+  advisory?: string;
+}
+
+export interface AccountingEventInput {
+  projectId: string;
+  sessionId: string;
+  eventKind: string;
+  baselineTokens?: number;
+  finalTokens?: number;
+  grossSavedTokens?: number;
+  overheadTokens?: number;
+  netSavedTokens?: number;
+  judgeCostUsd?: number;
+  distillationCostUsd?: number;
+  addedLatencyMs?: number;
+  callsAvoided?: number;
+  errorsAvoided?: number;
+  tokenMethod?: "tokenizer" | "heuristic_cl100k_approx";
+}
+
+export interface AccountingSummary {
+  baselineTokens: number;
+  finalTokens: number;
+  grossSavedTokens: number;
+  overheadTokens: number;
+  netSavedTokens: number;
+  judgeCostUsd: number;
+  distillationCostUsd: number;
+  addedLatencyMs: number;
+  callsAvoided: number;
+  errorsAvoided: number;
+  eventCount: number;
+  tokenMethod: "tokenizer" | "heuristic_cl100k_approx";
+}
+
+export type HostId =
+  | "codemode"
+  | "antigravity"
+  | "codex"
+  | "claude-code"
+  | "opencode"
+  | "generic";
+
+export type ObservationMode = "full" | "partial";
+
+export interface GovernorObservationEvent {
+  eventId: string;
+  hostId: HostId;
+  observationMode: ObservationMode;
+  projectId: string;
+  sessionId: string;
+  agentId?: string;
+  taskId?: string;
+  turnId?: string;
+  executionMode: "single" | "workflow" | "code" | "external_hook";
+  invocationId?: string;
+  capabilityId?: string;
+  serverId?: string;
+  argsHash?: string;
+  ok: boolean;
+  isEdit?: boolean;
+  target?: string;
+  bytesIn?: number;
+  bytesOut?: number;
+  durationMs?: number;
+  errorText?: string;
+  verificationStatus?: "verified" | "partial" | "failed" | "unverified";
+  timestampMs?: number;
+}
+
+export interface GovernorJudgeRequest {
+  projectId: string;
+  sessionId: string;
+  kind: string;
+  summary: string;
+  context?: Record<string, unknown>;
+}
+
+export interface GovernorJudgeVerdict {
+  verdict: "proceed" | "nudge" | "prune" | "keep" | "abstain";
+  confidence: number;
+  reason: string;
+  promptTokens: number;
+  completionTokens: number;
+  costUsd: number;
+  latencyMs: number;
+  modelId: string;
+}
+
+export interface GuardAdvisory extends LoopAdvisory {
+  rung: "nudge" | "judge_redirect" | "still_stuck";
+  loopType: "edit_churn" | "read_retry" | "error_spiral";
+  recoveryVerified?: boolean;
+}

@@ -11,6 +11,7 @@ import {
   DEFAULT_MAX_RESULT_BYTES,
   boundExecutionPayload,
   computeContextReductionPct,
+  type GovernorInvocationContext,
   redactExecuteResponse,
   writeRedactedSpillArtifact,
 } from "../execution/execution-router.ts";
@@ -445,6 +446,7 @@ export class WorkerdCodeModeHost {
     approvalToken?: string;
     approvalExecutionId?: string;
     agentContext?: AgentContext;
+    governorContext?: GovernorInvocationContext;
   }): Promise<ExecuteResponse> {
     if (this.recyclingPromise) {
       await this.recyclingPromise.catch(() => {});
@@ -513,6 +515,9 @@ export class WorkerdCodeModeHost {
       if (preparedCode !== null) {
         this.executionCountSinceBoot += 1;
         this.opts.bridge?.setRunAllowedServers?.(executionId, params.allowedServers);
+        if (params.governorContext) {
+          this.opts.bridge?.setRunGovernorContext?.(executionId, params.governorContext);
+        }
         try {
           const fetchPromise = mfInstance.dispatchFetch("http://localhost/execute-code", {
             method: "POST",

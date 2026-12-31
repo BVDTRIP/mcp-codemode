@@ -44,9 +44,18 @@ import {
 import { hashArgumentsForTrace, type AgentTraceStore } from "../observability/trace-store.ts";
 import type { ExecutionGovernor, LoopAdvisory } from "../governor/index.ts";
 
+export interface GovernorInvocationContext {
+  projectId?: string;
+  sessionId?: string;
+  agentId?: string;
+  onAdvisory?: (advisory: LoopAdvisory) => void;
+  onFacts?: (facts: string) => void;
+}
+
 export interface GovernorResponseAttachment {
   advisory?: LoopAdvisory;
   projectFacts?: string;
+  contextAdvisory?: string;
 }
 
 export type GovernedExecuteResponse = ExecuteResponse & {
@@ -785,18 +794,12 @@ export class ExecutionRouter {
     return fallback;
   }
 
-  private extractServerId(capabilityId: string): string | undefined {
-    const cap = this.registry.getCapability(capabilityId);
-    if (cap) return cap.derived.serverId;
-    const sep = capabilityId.indexOf("__");
-    return sep > 0 ? capabilityId.slice(0, sep) : undefined;
-  }
-
   private applyGovernorHooks(params: {
     projectId?: string;
     sessionId?: string;
     agentContext?: AgentContext;
-    servers: Array<{ serverId: string; capabilityId?: string }>;
+    advisory?: LoopAdvisory;
+    projectFacts?: string;
     capabilityId: string;
     ok: boolean;
     isEdit?: boolean;
@@ -804,35 +807,15 @@ export class ExecutionRouter {
     errorText?: string;
     errorSignature?: string;
   }): GovernorResponseAttachment | undefined {
-    if (!this.governor || !this.governor.isEnabled()) {
+    if (!this.governor || !this.governor.isIntervening()) {
       return undefined;
     }
     try {
       const projectId = params.projectId ?? params.agentContext?.projectId ?? "default";
       const sessionId = params.sessionId ?? params.agentContext?.sessionId ?? "default";
 
-      for (const entry of params.servers) {
-        if (entry.serverId) {
-          this.governor.pruner.recordServerUse(
-            projectId,
-            sessionId,
-            entry.serverId,
-            entry.capabilityId,
-          );
-        }
-      }
-
-      this.governor.facts.observeInvocation({
-        projectId,
-        sessionId,
-        capabilityId: params.capabilityId,
-        ok: params.ok,
-        errorText: params.errorText,
-        commandOrTarget: params.target,
-      });
-
       const rawErrorSig = params.errorSignature ?? params.errorText;
-      const advisory = this.governor.loop.recordInvocation({
+      const legacyAdvisory = this.governor.config.executionGuard.enabled ? this.governor.loop.recordInvocation({
         projectId,
         sessionId,
         capabilityId: params.capabilityId,
@@ -840,9 +823,10 @@ export class ExecutionRouter {
         isEdit: params.isEdit,
         target: params.target !== undefined ? redactText(params.target) : undefined,
         errorSignature: rawErrorSig !== undefined ? redactText(rawErrorSig) : undefined,
-      });
+      }) : undefined;
 
-      const projectFacts = this.governor.facts.consumeSessionInjection(projectId, sessionId);
+      const advisory = params.advisory ?? legacyAdvisory;
+      const projectFacts = params.projectFacts;
       if (!advisory && !projectFacts) {
         return undefined;
       }
@@ -851,14 +835,29 @@ export class ExecutionRouter {
         ...(projectFacts ? { projectFacts } : {}),
       };
     } catch {
-      return undefined;
+      return params.advisory ? { advisory: params.advisory } : undefined;
     }
   }
 
   private attachGovernor(
     resp: ExecuteResponse,
     gov?: GovernorResponseAttachment,
+    scope?: GovernorInvocationContext,
+    capabilityId?: string,
   ): GovernedExecuteResponse {
+    try {
+      if (this.governor?.isObserving() && this.governor.config.contextOptimizer.enabled &&
+          scope?.sessionId && resp.status === "COMPLETED" && resp.data !== undefined) {
+        const payloadText = typeof resp.data === "string" ? resp.data : JSON.stringify(resp.data);
+        if (payloadText && payloadText.length <= 256_000) {
+          const contextAdvisory = this.governor.observeReturnedPayload({
+            projectId: scope.projectId ?? "default", sessionId: scope.sessionId,
+            capabilityId: capabilityId ?? `codemode__${resp.mode}`, payloadText,
+          });
+          if (contextAdvisory) gov = { ...gov, contextAdvisory };
+        }
+      }
+    } catch { /* Context analysis must not change delivery. */ }
     return gov ? { ...resp, governor: gov } : resp;
   }
 
@@ -902,7 +901,19 @@ export class ExecutionRouter {
     if (!code?.trim()) return fail("CODE_REQUIRED", "code is required for mode='code'");
 
     const host = await getWorkerdHost();
-    const rawResult = await host.executeCode({ ...options, code });
+    let advisory: LoopAdvisory | undefined;
+    let projectFacts: string | undefined;
+    const rawResult = await host.executeCode({
+      ...options,
+      code,
+      governorContext: {
+        projectId: projectId ?? options.agentContext?.projectId,
+        sessionId: sessionId ?? options.agentContext?.sessionId,
+        agentId: options.agentContext?.agentId,
+        onAdvisory: (value) => { advisory = value; },
+        onFacts: (value) => { projectFacts ??= value; },
+      },
+    });
     const codeCapIds = Array.from(code.matchAll(/\bmcp\.([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\b/g)).map(
       ([, srv, tool]) => `${srv}__${tool}`,
     );
@@ -916,7 +927,8 @@ export class ExecutionRouter {
       projectId,
       sessionId,
       agentContext: options.agentContext,
-      servers: result.serversTouched.map((serverId) => ({ serverId })),
+      advisory,
+      projectFacts,
       capabilityId: codeCapIds[0] ?? "codemode__execute_code",
       ok: result.status === "COMPLETED",
       isEdit: codeCapIds.some((id) =>
@@ -926,7 +938,10 @@ export class ExecutionRouter {
       errorText: result.status !== "COMPLETED" ? result.error?.message : undefined,
       errorSignature: result.status !== "COMPLETED" ? (result.error?.message ?? result.error?.code) : undefined,
     });
-    const governedResult = this.attachGovernor(result, codeGov);
+    const governedResult = this.attachGovernor(result, codeGov, {
+      projectId: projectId ?? options.agentContext?.projectId,
+      sessionId: sessionId ?? options.agentContext?.sessionId,
+    });
 
     if (snippetId !== undefined) {
       try {
@@ -1062,6 +1077,8 @@ export class ExecutionRouter {
     executionId: string;
     requestId?: string;
     stepId?: string;
+    parentExecutionId?: string;
+    governorContext?: GovernorInvocationContext;
     approvalToken?: string;
     allowedServers?: string[];
     mode?: "single" | "workflow" | "code";
@@ -1229,6 +1246,46 @@ export class ExecutionRouter {
     const callStarted = Date.now();
     const traceReqId = params.requestId ?? params.agentContext?.requestId;
     const argsHash = hashArgumentsForTrace(args);
+    const observeInvocation = (ok: boolean, bytesOut: number, durationMs: number, errorText?: string) => {
+      try {
+        if (!this.governor?.isObserving()) return;
+        const taskId = params.parentExecutionId ?? params.executionId;
+        const invocationId = crypto.randomUUID();
+        const scope = params.governorContext;
+        const projectId = scope?.projectId ?? params.agentContext?.projectId;
+        const sessionId = scope?.sessionId ?? params.agentContext?.sessionId;
+        const target = this.extractCommandOrTarget(args);
+        const { advisory } = this.governor.observeToolInvocation({
+          eventId: `${taskId}:${invocationId}`,
+          hostId: "codemode",
+          observationMode: "partial", // Codemode cannot see the caller’s host turn.
+          projectId: projectId ?? "default",
+          sessionId: sessionId ?? "default",
+          agentId: scope?.agentId ?? params.agentContext?.agentId,
+          taskId,
+          invocationId,
+          executionMode: params.mode ?? "single",
+          capabilityId: canonicalId,
+          serverId,
+          argsHash,
+          ok,
+          isEdit: this.isEditCapability(canonicalId, cap.enriched.riskClass),
+          target,
+          bytesOut,
+          durationMs,
+          errorText,
+        });
+        if (advisory) scope?.onAdvisory?.(advisory);
+        if (!ok && projectId && sessionId && errorText && scope?.onFacts) {
+          const facts = this.governor.retrieveContextualFacts({
+            projectId, sessionId, capabilityId: canonicalId, target, query: redactText(errorText).slice(0, 2048),
+          });
+          if (facts) scope.onFacts(facts);
+        }
+      } catch {
+        // Governor telemetry must never affect tool results.
+      }
+    };
     this.traceStore?.recordEvent({
       executionId: params.executionId,
       requestId: traceReqId,
@@ -1443,6 +1500,8 @@ export class ExecutionRouter {
         rawResultBytes: rawBytes,
         durationMs: callDurationMs,
       });
+
+      observeInvocation(unwrapped.ok, rawBytes, callDurationMs, unwrapped.ok ? undefined : unwrapped.text);
       return {
         ok: true,
         serverId,
@@ -1500,6 +1559,7 @@ export class ExecutionRouter {
         errorMessage: msg,
         durationMs: failDuration,
       });
+      observeInvocation(false, 0, failDuration, msg);
       return {
         ok: false,
         status: "FAILED",
@@ -1527,6 +1587,8 @@ export class ExecutionRouter {
     const reqId = req.requestId ?? req.agentContext?.requestId;
     const nowIso = new Date().toISOString();
     const preflightWarnings = this.collectPreflightWarnings([req.capabilityId]);
+    let advisory: LoopAdvisory | undefined;
+    let projectFacts: string | undefined;
 
     const outcome = await this.invokeValidatedTool({
       capabilityId: req.capabilityId,
@@ -1538,6 +1600,13 @@ export class ExecutionRouter {
       allowedServers: req.allowedServers,
       mode: "single",
       agentContext: req.agentContext,
+      parentExecutionId: req.parentExecutionId,
+      governorContext: {
+        projectId: req.projectId,
+        sessionId: req.sessionId,
+        onAdvisory: (value) => { advisory = value; },
+        onFacts: (value) => { projectFacts ??= value; },
+      },
     });
 
     const durationMs = Date.now() - started;
@@ -1589,13 +1658,13 @@ export class ExecutionRouter {
         errorCode: outcome.code,
         durationMs,
       });
-      const failServerId = this.extractServerId(req.capabilityId);
       const failCap = this.registry.getCapability(req.capabilityId);
       const failGov = this.applyGovernorHooks({
         projectId: req.projectId,
         sessionId: req.sessionId,
         agentContext: req.agentContext,
-        servers: failServerId ? [{ serverId: failServerId, capabilityId: req.capabilityId }] : [],
+        advisory,
+        projectFacts,
         capabilityId: req.capabilityId,
         ok: false,
         isEdit: this.isEditCapability(req.capabilityId, failCap?.enriched.riskClass),
@@ -1730,7 +1799,8 @@ export class ExecutionRouter {
       projectId: req.projectId,
       sessionId: req.sessionId,
       agentContext: req.agentContext,
-      servers: [{ serverId: outcome.serverId, capabilityId: outcome.canonicalId }],
+      advisory,
+      projectFacts,
       capabilityId: outcome.canonicalId,
       ok: status === "COMPLETED",
       isEdit: this.isEditCapability(outcome.canonicalId, cap?.enriched.riskClass),
@@ -1738,26 +1808,21 @@ export class ExecutionRouter {
       errorText: singleErrText,
       errorSignature: singleErrText,
     });
-    return this.attachGovernor(resp, singleGov);
+    return this.attachGovernor(resp, singleGov, {
+      projectId: req.projectId ?? req.agentContext?.projectId,
+      sessionId: req.sessionId ?? req.agentContext?.sessionId,
+    }, outcome.canonicalId);
   }
 
   async executeWorkflow(req: WorkflowExecuteInput): Promise<GovernedExecuteResponse> {
-    const res = await this.executeWorkflowInternal(req);
-    const serverEntries: Array<{ serverId: string; capabilityId?: string }> = [];
-    const seenServers = new Set<string>();
-    for (const step of req.steps) {
-      const sid = this.extractServerId(step.capabilityId);
-      if (sid && res.serversTouched.includes(sid) && !seenServers.has(sid)) {
-        seenServers.add(sid);
-        serverEntries.push({ serverId: sid, capabilityId: step.capabilityId });
-      }
-    }
-    for (const sid of res.serversTouched) {
-      if (!seenServers.has(sid)) {
-        seenServers.add(sid);
-        serverEntries.push({ serverId: sid });
-      }
-    }
+    let advisory: LoopAdvisory | undefined;
+    let projectFacts: string | undefined;
+    const res = await this.executeWorkflowInternal(req, {
+      projectId: req.projectId,
+      sessionId: req.sessionId,
+      onAdvisory: (value) => { advisory = value; },
+      onFacts: (value) => { projectFacts ??= value; },
+    });
     const primaryCapId =
       res.partialWorkflow?.failedStep?.capabilityId ??
       req.steps[0]?.capabilityId ??
@@ -1766,7 +1831,8 @@ export class ExecutionRouter {
       projectId: req.projectId,
       sessionId: req.sessionId,
       agentContext: req.agentContext,
-      servers: serverEntries,
+      advisory,
+      projectFacts,
       capabilityId: primaryCapId,
       ok: res.status === "COMPLETED",
       isEdit: req.steps.some((s) =>
@@ -1776,10 +1842,13 @@ export class ExecutionRouter {
       errorText: res.status !== "COMPLETED" ? res.error?.message : undefined,
       errorSignature: res.status !== "COMPLETED" ? (res.error?.message ?? res.error?.code) : undefined,
     });
-    return this.attachGovernor(res, wfGov);
+    return this.attachGovernor(res, wfGov, {
+      projectId: req.projectId ?? req.agentContext?.projectId,
+      sessionId: req.sessionId ?? req.agentContext?.sessionId,
+    });
   }
 
-  private async executeWorkflowInternal(req: WorkflowExecuteInput): Promise<ExecuteResponse> {
+  private async executeWorkflowInternal(req: WorkflowExecuteInput, governorContext: GovernorInvocationContext): Promise<ExecuteResponse> {
     if (isP8Enabled() && this.agentCoordinator && req.executionId && req.agentContext) {
       try {
         this.agentCoordinator.assertSessionOwnership(req.executionId, req.agentContext.agentId);
@@ -1805,7 +1874,7 @@ export class ExecutionRouter {
       req.steps.map((s) => s.capabilityId),
     );
     if (isP6Enabled()) {
-      const dagRes = await this.dagEngine.execute(req);
+      const dagRes = await this.dagEngine.execute(req, governorContext);
       if (workflowPreflightWarnings.length === 0) return dagRes;
       return redactExecuteResponse({
         ...dagRes,
@@ -1907,6 +1976,7 @@ export class ExecutionRouter {
         allowedServers: req.allowedServers,
         mode: "workflow",
         agentContext: req.agentContext,
+        governorContext,
       });
 
       this.writeAudit({

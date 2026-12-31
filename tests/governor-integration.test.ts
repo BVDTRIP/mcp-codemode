@@ -115,6 +115,8 @@ test("test_discovery_excludes_pruned_server_unless_explicitly_requested", async 
     const defaultServerIds = defaultSearch.results.map((r) => r.serverId);
     assert.ok(defaultServerIds.includes("core-srv"), "core-srv should be present");
     assert.ok(!defaultServerIds.includes("noisy-srv"), "pruned noisy-srv should be hidden by default");
+    assert.equal(h.governor.accounting.getSummary("proj-a").grossSavedTokens, 0,
+      "discovery returns compact hits, not the full schemas of excluded tools");
 
     const explicitSearch = await h.discovery.search({
       query: "tool",
@@ -127,6 +129,51 @@ test("test_discovery_excludes_pruned_server_unless_explicitly_requested", async 
       explicitServerIds.includes("noisy-srv"),
       "explicitly requested pruned server must remain reachable",
     );
+  } finally {
+    await h.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("context-only restrictions leave discovery hits visible", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gov-int-context-"));
+  const provider = makeProvider("context-srv", [{
+    name: "find_item",
+    description: "Find an item",
+    inputSchema: { type: "object", properties: {} },
+    handler: () => ({ content: [{ type: "text", text: "ok" }] }),
+  }]);
+  const h = createHarness(tmpDir, [provider]);
+  try {
+    const first = await h.discovery.search({ query: "find_item", projectId: "ctx" });
+    const id = first.results[0]!.canonicalId;
+    assert.equal(h.governor.optimizer.restrictCapability("ctx", "context-srv", id, "context_exclude").applied, true);
+    assert.ok((await h.discovery.search({ query: "find_item", projectId: "ctx" })).results.some((r) => r.canonicalId === id));
+    assert.equal(h.governor.optimizer.restrictCapability("ctx", "context-srv", id, "discovery_exclude").applied, true);
+    assert.ok(!(await h.discovery.search({ query: "find_item", projectId: "ctx" })).results.some((r) => r.canonicalId === id));
+    assert.ok((await h.discovery.search({ query: "find_item", projectId: "ctx", serverId: "context-srv" })).results.some((r) => r.canonicalId === id));
+  } finally {
+    await h.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("router advises on repeated returned data without changing it", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gov-int-payload-"));
+  const provider = makeProvider("payload-srv", [{
+    name: "read_item", description: "Read an item", inputSchema: { type: "object", properties: {} },
+    handler: () => ({ content: [{ type: "text", text: "same payload" }] }),
+  }]);
+  const h = createHarness(tmpDir, [provider]);
+  try {
+    const search = await h.discovery.search({ query: "read_item" });
+    const request = { capabilityId: search.results[0]!.canonicalId, projectId: "payload-test", sessionId: "s" };
+    const first = await h.router.executeSingle(request);
+    const second = await h.router.executeSingle(request);
+    assert.equal(first.status, "COMPLETED");
+    assert.deepEqual(second.data, first.data);
+    assert.match(formatExecuteResultMarkdown(second), /Governor \(context\): Duplicate payload/);
+    assert.equal(h.governor.accounting.getSummary("payload-test").grossSavedTokens, 0);
   } finally {
     await h.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -223,31 +270,20 @@ test("test_router_attaches_advisory_and_facts_only_when_triggered", async () => 
     });
     assert.equal(recovered.status, "COMPLETED");
 
-    // 4. Subsequent session receives distilled projectFacts ONCE, then zero noise on 2nd call
-    const nextSessFirst = await h.router.executeSingle({
-      capabilityId: "demo-srv__ping",
-      arguments: {},
-      agentContext: { agentId: "a1", sessionId: "sess-next", projectId: "proj-b" },
-    });
-    assert.equal(nextSessFirst.status, "COMPLETED");
-    assert.ok(
-      nextSessFirst.governor?.projectFacts?.includes("rg"),
-      `expected projectFacts mentioning rg, got: ${nextSessFirst.governor?.projectFacts}`,
-    );
+    // A second independent recovery is required before a fact can fire.
+    const confirmScope = { agentId: "a1", sessionId: "sess-confirm", projectId: "proj-b" };
+    await h.router.executeSingle({ capabilityId: "demo-srv__edit_file", arguments: { path: "src/app.ts", fail: true }, agentContext: confirmScope });
+    await h.router.executeSingle({ capabilityId: "demo-srv__edit_file", arguments: { path: "src/app.ts", fail: false }, agentContext: confirmScope });
 
-    const nextSessSecond = await h.router.executeSingle({
-      capabilityId: "demo-srv__ping",
-      arguments: {},
-      agentContext: { agentId: "a1", sessionId: "sess-next", projectId: "proj-b" },
-    });
-    assert.equal(nextSessSecond.status, "COMPLETED");
-    assert.equal(
-      nextSessSecond.governor,
-      undefined,
-      "second call in same session should not re-inject facts",
-    );
+    const nextScope = { agentId: "a1", sessionId: "sess-next", projectId: "proj-b" };
+    const unrelated = await h.router.executeSingle({ capabilityId: "demo-srv__ping", arguments: {}, agentContext: nextScope });
+    assert.equal(unrelated.governor?.projectFacts, undefined);
+    const matching = await h.router.executeSingle({ capabilityId: "demo-srv__edit_file", arguments: { path: "src/app.ts", fail: true }, agentContext: nextScope });
+    assert.match(matching.governor?.projectFacts ?? "", /rg/);
+    const repeat = await h.router.executeSingle({ capabilityId: "demo-srv__edit_file", arguments: { path: "src/app.ts", fail: true }, agentContext: nextScope });
+    assert.equal(repeat.governor?.projectFacts, undefined);
 
-    // 5. Status snapshot aggregates envelope, facts, pruned servers, and loop events
+    // Status snapshot aggregates envelope, facts, pruned servers, and loop events
     const status = h.governor.getStatus("proj-b", ["demo-srv"]);
     assert.equal(status.enabled, true);
     assert.equal(status.projectId, "proj-b");
@@ -285,6 +321,12 @@ test("test_env_disable_flag", async () => {
 
     assert.equal(isGovernorEnabled(), false);
     assert.equal(h.governor.isEnabled(), false);
+    assert.equal(h.governor.getMode(), "disabled");
+    assert.equal(h.governor.isObserving(), false);
+    assert.equal(h.governor.isIntervening(), false);
+    const status = h.governor.getStatus("proj-c", ["noisy-srv"]);
+    assert.equal(status.enabled, false);
+    assert.equal(status.mode, "disabled");
 
     // Discovery pruning is bypassed when disabled
     const searchRes = await h.discovery.search({

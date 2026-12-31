@@ -445,7 +445,12 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
     getEnabledServers: () => enabledSet,
   });
 
-  const governor = new ExecutionGovernor(registry.db);
+  let governor: ExecutionGovernor | undefined;
+  try {
+    governor = new ExecutionGovernor(registry.db);
+  } catch (error) {
+    console.error(`[codemode] adaptive governor unavailable: ${redactText(error instanceof Error ? error.message : String(error))}`);
+  }
 
   const discovery = new CapabilityDiscoveryEngine(
     registry,
@@ -667,7 +672,7 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
       }
     } finally {
       try {
-        governor.loop.flushActiveTurns();
+        governor?.flush();
       } catch {
         // Best-effort flush before closing registry DB
       }

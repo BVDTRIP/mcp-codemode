@@ -220,6 +220,7 @@ export function formatExecuteResultMarkdown(
     governor?: {
       advisory?: Pick<LoopAdvisory, "kind" | "message"> & Partial<LoopAdvisory>;
       projectFacts?: string;
+      contextAdvisory?: string;
     };
   },
   opts?: { label?: string; maxChars?: number },
@@ -315,6 +316,9 @@ export function formatExecuteResultMarkdown(
   if (res.governor?.advisory?.message) {
     const kind = normalizeText(String(res.governor.advisory.kind ?? "notice"));
     sections.push(`> Governor (${kind}): ${normalizeText(res.governor.advisory.message)}`);
+  }
+  if (res.governor?.contextAdvisory) {
+    sections.push(`> Governor (context): ${normalizeText(res.governor.contextAdvisory)}`);
   }
   if (res.governor?.projectFacts) {
     const factLines = normalizeText(res.governor.projectFacts)
@@ -448,8 +452,13 @@ export function formatExecutionStatusMarkdown(status: Record<string, unknown>): 
     const prunedCount = Array.isArray(gov.prunedServers) ? gov.prunedServers.length : 0;
     const proposalsCount = Array.isArray(gov.pruneProposals) ? gov.pruneProposals.length : 0;
     const factsCount = typeof gov.activeFacts === "number" ? gov.activeFacts : 0;
+    const mode = typeof gov.mode === "string" ? ` · mode=${normalizeText(gov.mode)}` : "";
+    const accounting = gov.accounting as { netSavedTokens?: unknown } | undefined;
+    const netTokens = typeof accounting?.netSavedTokens === "number"
+      ? ` · estimated net tokens=${accounting.netSavedTokens}`
+      : "";
     sections.push(
-      `**GOVERNOR** · ${gov.enabled ? "enabled" : "disabled"} · p90=${p90} (threshold=${threshold}) · facts=${factsCount} · pruned=${prunedCount} · proposals=${proposalsCount}`,
+      `**GOVERNOR** · ${gov.enabled ? "enabled" : "disabled"}${mode} · p90=${p90} (threshold=${threshold}) · facts=${factsCount} · pruned=${prunedCount} · proposals=${proposalsCount}${netTokens}`,
     );
   }
   if (sections.length === 0) {

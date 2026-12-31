@@ -316,6 +316,7 @@ export class WorkflowDagEngine {
     defaultTimeoutMs?: number;
     workflowSignal: AbortSignal;
     agentContext?: AgentContext;
+    governorContext?: Parameters<ExecutionRouter["invokeValidatedTool"]>[0]["governorContext"];
   }) {
     const canRetry = isRetrySafe(params.safetyClass);
     const maxAttempts = canRetry
@@ -368,6 +369,7 @@ export class WorkflowDagEngine {
           mode: "workflow",
           signal,
           agentContext: params.agentContext,
+          governorContext: params.governorContext,
         });
 
         if (timedOut) {
@@ -419,7 +421,10 @@ export class WorkflowDagEngine {
     return lastOutcome!;
   }
 
-  async execute(req: WorkflowExecuteInput): Promise<ExecuteResponse> {
+  async execute(
+    req: WorkflowExecuteInput,
+    governorContext?: Parameters<ExecutionRouter["invokeValidatedTool"]>[0]["governorContext"],
+  ): Promise<ExecuteResponse> {
     const started = Date.now();
     const resolvedParentId = req.executionId
       ? (this.policy.resolvePendingParentExecutionId(req.executionId) ?? req.executionId)
@@ -681,6 +686,7 @@ export class WorkflowDagEngine {
             defaultTimeoutMs: req.timeoutMs,
             workflowSignal,
             agentContext: req.agentContext,
+            governorContext: governorContext ?? req,
           });
 
           this.router.writeAudit({
@@ -824,6 +830,7 @@ export class WorkflowDagEngine {
               allowedServers: req.allowedServers,
               mode: "workflow",
               agentContext: req.agentContext,
+              governorContext: governorContext ?? req,
             });
             const compOk = compOutcome.ok && compOutcome.unwrapped.ok;
             const compErr = !compOutcome.ok

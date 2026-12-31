@@ -15,7 +15,8 @@ import {
   registerNativeProviderIntoRegistry,
   type NativeMcpProvider,
 } from "../src/native/native-provider.ts";
-import type { GatewayRuntime } from "../src/mcp-gateway/cli-runtime.ts";
+import { DatabaseSync } from "node:sqlite";
+import { createGatewayRuntime, type GatewayRuntime } from "../src/mcp-gateway/cli-runtime.ts";
 import {
   AGENT_BRIEF_SPEC,
   AGENT_CLI_SUBCOMMANDS,
@@ -94,6 +95,24 @@ function createGovernorTestHarness() {
   };
 }
 
+test("governor migration failure does not block gateway startup", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "governor-migration-error-"));
+  const dbPath = path.join(tmp, "registry.sqlite");
+  try {
+    const db = new DatabaseSync(dbPath);
+    try { db.exec("CREATE TABLE governor_schema_meta (incompatible_column TEXT)"); }
+    finally { db.close(); }
+    const runtime = await createGatewayRuntime({ dbPath, auditLogPath: path.join(tmp, "audit.jsonl"), autoImportGemini: false, autoImportCodex: false });
+    try {
+      assert.equal(runtime.governor, undefined);
+      assert.ok(await runtime.discovery.search({ limit: 1 }));
+      const status = await executeAgentCliCommand("governor", ["status", "--json"], { runtime });
+      assert.notEqual(status.exitCode, 0);
+      assert.match(status.stderr + status.stdout, /GOVERNOR_UNAVAILABLE/);
+    } finally { await runtime.close(); }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test("governor subcommand is registered in CLI subcommands and help spec", () => {
   assert.equal(AGENT_CLI_SUBCOMMANDS.has("governor"), true);
   assert.equal(typeof (AGENT_BRIEF_SPEC.commands as Record<string, string>).governor, "string");
@@ -114,6 +133,36 @@ test("governor status --json returns valid JSON with expected fields", async () 
     assert.equal(typeof parsed.activeFacts, "number");
     assert.ok(Array.isArray(parsed.prunedServers));
     assert.ok(Array.isArray(parsed.pruneProposals));
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("governor ingest, audit and accounting expose partial observation without double counting", async () => {
+  const h = createGovernorTestHarness();
+  const run = async (action: string, ...args: string[]) => {
+    const result = await executeAgentCliCommand("governor", [action, "--project", "hooks", "--json", ...args], { runtime: h.runtime });
+    assert.equal(result.exitCode, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  try {
+    const payload = JSON.stringify({ hook_event_name: "PostToolUse", session_id: "s", tool_use_id: "i", tool_name: "Read" });
+    const args = ["--host", "claude-code", "--payload", payload];
+    assert.equal((await run("ingest", ...args)).event.observationMode, "partial");
+    assert.equal((await run("ingest", ...args)).duplicate, true);
+    assert.equal((await run("audit")).visibility.totalEvents, 1);
+    assert.equal((await run("accounting")).netSavedTokens, 0);
+    const prior = process.env.CODEMODE_GOVERNOR;
+    try {
+      process.env.CODEMODE_GOVERNOR = "0";
+      const disabled = await executeAgentCliCommand("governor", ["ingest", "--project", "hooks", "--json", "--host", "claude-code", "--payload", payload.replace('"i"', '"i2"')], { runtime: h.runtime });
+      assert.notEqual(disabled.exitCode, 0);
+      assert.match(disabled.stderr + disabled.stdout, /GOVERNOR_DISABLED/);
+      assert.equal((await run("audit")).visibility.totalEvents, 1);
+    } finally {
+      if (prior === undefined) delete process.env.CODEMODE_GOVERNOR;
+      else process.env.CODEMODE_GOVERNOR = prior;
+    }
   } finally {
     await h.cleanup();
   }
@@ -180,6 +229,12 @@ test("governor unprune restores a previously pruned server", async () => {
       projectId: "proj-cli",
     });
     assert.equal(h.governor.pruner.getPrunedServers("proj-cli").has("unused-srv"), false);
+    assert.equal(h.governor.getStatus("proj-cli", [...h.enabledSet]).prunedServers.includes("unused-srv"), false);
+    assert.equal(h.governor.optimizer.getExcludedServers("proj-cli").has("unused-srv"), false);
+
+    h.governor.pruner.recordServerUse("proj-cli", "sess-restored", "unused-srv");
+    const audit = h.governor.optimizer.reAudit("proj-cli");
+    assert.equal(audit.keptServers.find((entry) => entry.serverId === "unused-srv")?.reason, "user_restored");
   } finally {
     await h.cleanup();
   }

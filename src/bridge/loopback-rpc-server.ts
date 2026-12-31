@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { boundExecutionPayload, computeContextReductionPct, redactExecuteResponse, type ExecutionRouter } from "../execution/execution-router.ts";
+import { boundExecutionPayload, computeContextReductionPct, redactExecuteResponse, type ExecutionRouter, type GovernorInvocationContext } from "../execution/execution-router.ts";
 import type { McpContentBlock } from "../mcp-gateway/multimodal-extractor.ts";
 import type { McpRegistry } from "../registry/sqlite-registry.ts";
 import { redactSecrets, redactText } from "../security/redactor.ts";
@@ -21,6 +21,7 @@ export interface LoopbackBridgeHandle {
   bearerToken: string;
   getNamespaceManifests: (filter?: { enabledServers?: ReadonlySet<string> }) => ProviderNamespaceManifest[];
   setRunAllowedServers?: (executionId: string, allowedServers?: string[]) => void;
+  setRunGovernorContext?: (executionId: string, context: GovernorInvocationContext) => void;
   recordCodeModeRun: (params: {
     executionId: string;
     codeSummary: string;
@@ -68,6 +69,7 @@ export async function startLoopbackBridge(deps: {
   >();
   const activeRpcCounts = new Map<string, number>();
   const runAllowedServers = new Map<string, string[]>();
+  const runGovernorContexts = new Map<string, GovernorInvocationContext>();
 
   const getNamespaceManifests = (filter?: {
     enabledServers?: ReadonlySet<string>;
@@ -140,6 +142,8 @@ export async function startLoopbackBridge(deps: {
           approvalToken: typeof body.approvalToken === "string" ? body.approvalToken : undefined,
           allowedServers: scopedServers,
           mode: "code",
+          parentExecutionId: parentExecId,
+          governorContext: runGovernorContexts.get(parentExecId),
         });
       } finally {
         const nextCount = (activeRpcCounts.get(parentExecId) ?? 1) - 1;
@@ -316,6 +320,8 @@ export async function startLoopbackBridge(deps: {
                 typeof body.approvalToken === "string" ? body.approvalToken : undefined,
               allowedServers: scopedServers,
               mode: "code",
+              parentExecutionId: parentExecId,
+              governorContext: runGovernorContexts.get(parentExecId),
             });
 
             if (!outcome.ok) {
@@ -464,11 +470,15 @@ export async function startLoopbackBridge(deps: {
         runAllowedServers.delete(executionId);
       }
     },
+    setRunGovernorContext(executionId, context) {
+      runGovernorContexts.set(executionId, context);
+    },
     consumeRunMetrics(executionId: string) {
       const m = runMetrics.get(executionId);
       runMetrics.delete(executionId);
       activeRpcCounts.delete(executionId);
       runAllowedServers.delete(executionId);
+      runGovernorContexts.delete(executionId);
       return {
         invocationsCount: m?.invocationsCount ?? 0,
         rawResultBytes: m?.rawResultBytes ?? 0,

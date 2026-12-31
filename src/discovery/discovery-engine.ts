@@ -327,21 +327,28 @@ export class CapabilityDiscoveryEngine {
     const corpus = this.getOrBuildCorpus();
 
     let prunedServers: Set<string> | undefined;
-    if (this.governor && this.governor.isEnabled()) {
+    let prunedCapabilities: Set<string> | undefined;
+    if (this.governor) {
       try {
         const projectId = params.projectId ?? "default";
-        this.governor.pruner.recordSessionPrompt(projectId, params.sessionId ?? "default");
-        if (!params.serverId) {
-          prunedServers = this.governor.pruner.getPrunedServers(projectId);
+        const mode = this.governor.getMode();
+        if (mode !== "disabled" && this.governor.config.resourceOptimizer.enabled) {
+          this.governor.pruner.recordSessionPrompt(projectId, params.sessionId ?? "default");
+          if (mode === "active" && !params.serverId) {
+            prunedServers = this.governor.optimizer.getExcludedServers(projectId, "discovery_exclude");
+            prunedCapabilities = this.governor.optimizer.getExcludedCapabilities(projectId, "discovery_exclude");
+          }
         }
       } catch {
-        // Non-fatal: never break discovery if governor internals fail
+        prunedServers = undefined;
+        prunedCapabilities = undefined;
       }
     }
 
     const scoped = corpus.filter((d) => {
       if (params.serverId && d.cap.derived.serverId !== params.serverId) return false;
       if (!params.serverId && prunedServers?.has(d.cap.derived.serverId)) return false;
+      if (!params.serverId && prunedCapabilities?.has(d.cap.derived.canonicalId)) return false;
       if (!includeCold && !enabledSet.has(d.cap.derived.serverId)) return false;
       return true;
     });

@@ -298,3 +298,11 @@ test("gateway secondary formatters (search, details, plan, status) produce clean
   assert.match(statusMd, /exec_1/);
   assert.doesNotMatch(statusMd, ANSI_RE);
 });
+
+test("formatExecutionStatusMarkdown reports governor mode and estimated net tokens", () => {
+  const statusMd = formatExecutionStatusMarkdown({
+    governor: { enabled: true, mode: "observe_only", accounting: { netSavedTokens: -24 } },
+  });
+  assert.match(statusMd, /mode=observe_only/);
+  assert.match(statusMd, /estimated net tokens=-24/);
+});

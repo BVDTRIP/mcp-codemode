@@ -19,6 +19,7 @@ export class CapabilityPruner {
   private readonly minSessions: number;
   private readonly minPrompts: number;
   private readonly protectedSet: Set<string>;
+  private readonly activePruneFilter: string;
 
   constructor(db: DatabaseSync, opts?: CapabilityPrunerOptions) {
     this.db = db;
@@ -37,6 +38,9 @@ export class CapabilityPruner {
       }
     }
     this.ensureSchema();
+    // The standalone v1 pruner can run without the v2 keep-override column.
+    const columns = db.prepare("PRAGMA table_info(governor_pruned_servers)").all();
+    this.activePruneFilter = columns.some((column) => column.name === "kept") ? " AND kept = 0" : "";
   }
 
   ensureSchema(): void {
@@ -99,7 +103,7 @@ export class CapabilityPruner {
     this.db
       .prepare(
         `DELETE FROM governor_pruned_servers
-         WHERE project_id = ? AND server_id = ?`
+         WHERE project_id = ? AND server_id = ?${this.activePruneFilter}`
       )
       .run(projectId, serverId);
   }
@@ -210,7 +214,7 @@ export class CapabilityPruner {
     const rows = this.db
       .prepare(
         `SELECT server_id FROM governor_pruned_servers
-         WHERE project_id = ?`
+         WHERE project_id = ?${this.activePruneFilter}`
       )
       .all(projectId) as Array<{ server_id: string }>;
 
