@@ -1,0 +1,63 @@
+1
+00:00:00,400 --> 00:00:04,600
+2,192 MCP tools collapsed into four.
+
+2
+00:00:05,200 --> 00:00:09,000
+Full schemas burn 597k tokens
+before turn one.
+
+3
+00:00:09,200 --> 00:00:12,700
+CodeMode locks context at 1,005 tokens:
+a 99.83% reduction.
+
+4
+00:00:13,300 --> 00:00:18,300
+Three planes isolate 59 untouched
+MCP servers behind four tools.
+
+5
+00:00:18,600 --> 00:00:23,600
+SQLite WAL, BM25 search, Ajv validation,
+and a workerd sandbox route every call.
+
+6
+00:00:24,300 --> 00:00:29,300
+Cloudflare workerd blocks egress
+with globalOutbound: null.
+
+7
+00:00:29,600 --> 00:00:34,600
+Authorized RPC filters payloads
+from 62,780 B down to 7,193 B.
+
+8
+00:00:35,300 --> 00:00:41,000
+Real CLI, nine-view TUI, and
+SHA-256 host isolation audits.
+
+9
+00:00:41,300 --> 00:00:46,600
+107 servers, 2,143 capabilities,
+and 2.6x faster workflows (526 ms to 202 ms).
+
+10
+00:00:47,300 --> 00:00:51,400
+Live Inspector UI tracks plans,
+DAG runs, and audit logs.
+
+11
+00:00:51,700 --> 00:00:55,700
+Goldfish guards, allowedRoots,
+and HMAC operator approvals.
+
+12
+00:00:56,300 --> 00:01:02,600
+Build, test 60+ suites, and audit
+host isolation in three commands.
+
+13
+00:01:03,300 --> 00:01:07,200
+MCP CodeMode.
+Four tools. Full ecosystem control.

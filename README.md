@@ -6,7 +6,15 @@
 
 <br />
 
-[Overview](#what-is-mcp-codemode) · [Quick Start](#quick-start-clean-machine) · [Architecture](#architecture) · [Execution Modes](#execution-modes-local--cloud--hybrid) · [Native CapWiki](#native-capwiki---code-mode-integration) · [Host Registration](#registering-in-an-mcp-host) · [Security](#configuration-layering--security) · [Docs](#documentation)
+[Overview](#what-is-mcp-codemode) · [Video](#presentation-video) · [Quick Start](#quick-start-clean-machine) · [Architecture](#architecture) · [Execution Modes](#execution-modes-local--cloud--hybrid) · [Native CapWiki](#native-capwiki---code-mode-integration) · [Host Registration](#registering-in-an-mcp-host) · [Security](#configuration-layering--security) · [Docs](#documentation)
+
+---
+
+## Presentation Video
+
+[![MCP CodeMode — Technical Presentation (01:08, 1080p)](assets/landing/thumbnail-v2.png)](https://github.com/BVDTRIP/mcp-codemode/raw/main/assets/landing/mcp-codemode-v2.mp4)
+
+> **Watch / Download:** [mcp-codemode-v2.mp4](https://github.com/BVDTRIP/mcp-codemode/raw/main/assets/landing/mcp-codemode-v2.mp4) (`1920x1080` · `30 fps` · `01:08` · H.264 Rec.709 · `-16.0 LUFS`) · [English Subtitles (.srt)](assets/landing/mcp-codemode-v2.en.srt)
 
 ---
 
