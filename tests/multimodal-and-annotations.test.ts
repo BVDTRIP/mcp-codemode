@@ -263,7 +263,7 @@ test("3. End-to-end multimodal passthrough (text + image + resource_link + trunc
       jsonText.includes("[image #1 extracted]"),
       "JSON text block must contain '[image #1 extracted]' placeholder",
     );
-    const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+    const parsed = ((callRes.structuredContent as Record<string, unknown> | undefined) ?? JSON.parse(jsonText)) as Record<string, unknown>;
     assert.equal(parsed.status, "COMPLETED");
     assert.equal(parsed.truncated, true, "40KB text should be bounded/truncated cleanly");
     assert.equal(

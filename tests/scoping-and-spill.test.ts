@@ -109,6 +109,7 @@ async function createMultiServerFixture() {
 function parseToolJson(callResult: any): any {
   const first = callResult.content?.[0];
   assert.ok(first && first.type === "text", "Expected text content in MCP tool result");
+  if (callResult.structuredContent) return callResult.structuredContent;
   return JSON.parse(first.text);
 }
 
@@ -379,7 +380,7 @@ test("4. get_capability_details byte cap bounds large raw schema dumps to <= 32_
       defaultBytes <= DEFAULT_MAX_RESULT_BYTES,
       `Expected get_capability_details default response <= ${DEFAULT_MAX_RESULT_BYTES} bytes, got ${defaultBytes}`,
     );
-    const defaultParsed = JSON.parse(defaultText);
+    const defaultParsed = (defaultRaw.structuredContent ?? JSON.parse(defaultText)) as Record<string, unknown>;
     assert.equal(defaultParsed._truncated, true);
 
     // Custom max_bytes cap (4_096 bytes)
@@ -397,7 +398,7 @@ test("4. get_capability_details byte cap bounds large raw schema dumps to <= 32_
       customBytes <= 4_096,
       `Expected get_capability_details custom max_bytes response <= 4096 bytes, got ${customBytes}`,
     );
-    assert.doesNotThrow(() => JSON.parse(customText));
+    assert.ok(customRaw.structuredContent, "Expected structuredContent on bounded get_capability_details");
   } finally {
     await fx.cleanup();
   }

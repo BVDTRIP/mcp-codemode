@@ -373,7 +373,15 @@ test("formatExecuteCallToolResult and gateway handlers populate structuredConten
   assert.equal(formatted.isError, false);
   assert.ok(formatted.structuredContent, "expected structuredContent on formatExecuteCallToolResult");
   assert.equal(formatted.structuredContent.executionId, "exec-1");
-  assert.deepEqual(JSON.parse(formatted.content[0].text ?? "{}"), formatted.structuredContent);
+  assert.match(formatted.content[0].text ?? "", /\*\*COMPLETED\*\*/);
+
+  // Explicit json mode preserves exact JSON parity in content[0].text
+  const formattedJson = formatExecuteCallToolResult(sampleRes, { format: "json" }) as {
+    isError: boolean;
+    content: Array<{ type: string; text?: string }>;
+    structuredContent?: Record<string, unknown>;
+  };
+  assert.deepEqual(JSON.parse(formattedJson.content[0].text ?? "{}"), formattedJson.structuredContent);
 
   // 2. End-to-end gateway handlers via InMemoryTransport
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "p2-structured-"));
@@ -396,10 +404,7 @@ test("formatExecuteCallToolResult and gateway handlers populate structuredConten
       });
       assert.ok(searchRes.structuredContent, "search_capabilities must include structuredContent");
       assert.ok(Array.isArray((searchRes.structuredContent as Record<string, unknown>).results));
-      assert.deepEqual(
-        JSON.parse((searchRes.content as Array<{ text: string }>)[0].text),
-        searchRes.structuredContent,
-      );
+      assert.match((searchRes.content as Array<{ text: string }>)[0].text, /\*\*SEARCH\*\*/);
 
       // get_capability_details
       const detailsRes = await client.callTool({
@@ -408,10 +413,7 @@ test("formatExecuteCallToolResult and gateway handlers populate structuredConten
       });
       assert.ok(detailsRes.structuredContent, "get_capability_details must include structuredContent");
       assert.equal((detailsRes.structuredContent as Record<string, unknown>).count, 1);
-      assert.deepEqual(
-        JSON.parse((detailsRes.content as Array<{ text: string }>)[0].text),
-        detailsRes.structuredContent,
-      );
+      assert.match((detailsRes.content as Array<{ text: string }>)[0].text, /fastsh__run/);
 
       // execute (plan mode)
       const planRes = await client.callTool({
@@ -424,10 +426,7 @@ test("formatExecuteCallToolResult and gateway handlers populate structuredConten
       });
       assert.ok(planRes.structuredContent, "execute(plan) must include structuredContent");
       assert.equal((planRes.structuredContent as Record<string, unknown>).valid, true);
-      assert.deepEqual(
-        JSON.parse((planRes.content as Array<{ text: string }>)[0].text),
-        planRes.structuredContent,
-      );
+      assert.match((planRes.content as Array<{ text: string }>)[0].text, /\*\*PLAN VALID\*\*/);
 
       // get_execution_status
       const statusRes = await client.callTool({
@@ -435,10 +434,24 @@ test("formatExecuteCallToolResult and gateway handlers populate structuredConten
         arguments: { include_recent: 5 },
       });
       assert.ok(statusRes.structuredContent, "get_execution_status must include structuredContent");
-      assert.deepEqual(
-        JSON.parse((statusRes.content as Array<{ text: string }>)[0].text),
-        statusRes.structuredContent,
-      );
+      assert.ok((statusRes.content as Array<{ text: string }>)[0].text.length > 0);
+
+      // Verify CODEMODE_OUTPUT_FORMAT=json backward compatibility
+      const prevFmt = process.env.CODEMODE_OUTPUT_FORMAT;
+      process.env.CODEMODE_OUTPUT_FORMAT = "json";
+      try {
+        const searchJsonRes = await client.callTool({
+          name: "search_capabilities",
+          arguments: { query: "shell" },
+        });
+        assert.deepEqual(
+          JSON.parse((searchJsonRes.content as Array<{ text: string }>)[0].text),
+          searchJsonRes.structuredContent,
+        );
+      } finally {
+        if (prevFmt === undefined) delete process.env.CODEMODE_OUTPUT_FORMAT;
+        else process.env.CODEMODE_OUTPUT_FORMAT = prevFmt;
+      }
     } finally {
       await client.close();
       await server.close();

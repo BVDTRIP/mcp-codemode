@@ -28,6 +28,20 @@ import {
   CODEMODE_INSPECTOR_URI,
   renderInspectorHtml,
 } from "./inspector-ui.ts";
+import {
+  CODEMODE_EXECUTE_CARD_MIME,
+  CODEMODE_EXECUTE_CARD_URI,
+  renderExecuteCardHtml,
+} from "./execute-card-ui.ts";
+import {
+  formatCapabilityDetailsMarkdown,
+  formatExecuteResultMarkdown,
+  formatExecutionStatusMarkdown,
+  formatPlanResultMarkdown,
+  formatSearchResultMarkdown,
+  resolveMcpOutputFormat,
+  type OutputFormat,
+} from "../formatting/output-formatter.ts";
 
 const saveAsSnippetSchema = {
   type: "object",
@@ -144,7 +158,7 @@ export const CODEMODE_EXPOSED_TOOLS = [
   {
     name: "execute",
     description:
-      "Execute MCP capabilities in four modes: 'plan' (dry-run ExecutionPlan with zero upstream calls), 'code' (PREFERRED for >=2 tool calls, parallel Promise.all, or filtering/aggregating payloads >4 KB in a Cloudflare workerd JS/TS sandbox), 'workflow' (ordered/DAG steps with $steps.<stepId>.<dotPath> interpolation), or 'single' (1 atomic call with small output). Enforces original schema validation, policies, and network isolation.",
+      "Execute MCP capabilities in four modes: 'single' (PREFERRED for 1 atomic call — clean structured JSON arguments), 'workflow' (ordered/DAG steps with $steps.<stepId>.<dotPath> interpolation, no JS needed), 'code' (PREFERRED for >=2 parallel calls or filtering/aggregating payloads >4 KB in a Cloudflare workerd JS/TS sandbox — prefer `code_lines` array + `label` over single-line `code` for readable Arguments), or 'plan' (dry-run ExecutionPlan with zero upstream calls). Enforces original schema validation, policies, and network isolation.",
     inputSchema: {
       type: "object",
       properties: {
@@ -152,7 +166,11 @@ export const CODEMODE_EXPOSED_TOOLS = [
           type: "string",
           enum: ["plan", "single", "workflow", "code"],
           description:
-            "Execution mode: 'plan' dry-run ExecutionPlan (no upstream calls), 'code' sandboxed JS/TS composition (prefer for >=2 calls or >4 KB payloads), 'workflow' sequential/DAG steps, or 'single' atomic tool call",
+            "Execution mode: 'single' atomic tool call (cleanest for 1 call), 'workflow' sequential/DAG steps, 'code' sandboxed JS/TS composition (>=2 calls or >4 KB filtering), or 'plan' dry-run ExecutionPlan",
+        },
+        label: {
+          type: "string",
+          description: "Optional short human-readable label for this operation (shown in Arguments and Result header)",
         },
         capability_id: {
           type: "string",
@@ -177,10 +195,16 @@ export const CODEMODE_EXPOSED_TOOLS = [
             required: ["id", "capabilityId", "arguments"],
           },
         },
+        code_lines: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "PREFERRED for mode='code' (and mode='plan'): lines of an async JS/TS function joined with '\\n' by the gateway. Keeps Arguments human-readable line-by-line without escaped '\\n'. Example: [\"async function() {\", \"  return await mcp.fastsh.run({ cmd: 'git status', cwd });\", \"}\"]",
+        },
         code: {
           type: "string",
           description:
-            "For mode='code': async JS/TS arrow function executed in Cloudflare workerd DynamicWorkerExecutor (globalOutbound: null; TypeScript syntax supported). Prefer for >=2 calls or >4 KB payloads to filter/project in-sandbox before returning. Example: `async () => { const [a, b] = await Promise.all([mcp.fastsh.run({ cmd: \"git status -s\", cwd }), mcp.fastsh.run({ cmd: \"git log -n 5 --oneline\", cwd })]); return { status: a.data, recent: b.data }; }`",
+            "Legacy/inline alternative to `code_lines` for mode='code': async JS/TS function string executed in Cloudflare workerd DynamicWorkerExecutor (globalOutbound: null; TypeScript syntax supported).",
         },
         snippet_id: {
           type: "string",
@@ -246,6 +270,11 @@ export const CODEMODE_EXPOSED_TOOLS = [
       idempotentHint: false,
       openWorldHint: true,
     },
+    _meta: {
+      ui: {
+        resourceUri: CODEMODE_EXECUTE_CARD_URI,
+      },
+    },
   },
   {
     name: "get_execution_status",
@@ -301,6 +330,35 @@ export const CODEMODE_EXPOSED_TOOLS = [
   },
 ] as const;
 
+export function resolveCodeArgument(args: {
+  code?: unknown;
+  code_lines?: unknown;
+}): { ok: true; code?: string } | { ok: false; error: string } {
+  const hasCode = typeof args.code === "string" && args.code.trim().length > 0;
+  const hasCodeLines = args.code_lines !== undefined;
+
+  if (hasCode && hasCodeLines) {
+    return { ok: false, error: "Provide either 'code_lines' or 'code', not both" };
+  }
+  if (hasCodeLines) {
+    if (!Array.isArray(args.code_lines) || args.code_lines.length === 0) {
+      return { ok: false, error: "'code_lines' must be a non-empty array of strings" };
+    }
+    if (!args.code_lines.every((line) => typeof line === "string")) {
+      return { ok: false, error: "Every item in 'code_lines' must be a string" };
+    }
+    const joined = args.code_lines.join("\n");
+    if (!joined.trim()) {
+      return { ok: false, error: "'code_lines' must contain non-whitespace code" };
+    }
+    return { ok: true, code: joined };
+  }
+  if (args.code !== undefined && typeof args.code !== "string") {
+    return { ok: false, error: "'code' must be a string" };
+  }
+  return { ok: true, code: hasCode ? (args.code as string) : undefined };
+}
+
 function toStructuredObject(value: unknown): Record<string, unknown> {
   if (value !== null && typeof value === "object" && !Array.isArray(value)) {
     return value as Record<string, unknown>;
@@ -308,7 +366,10 @@ function toStructuredObject(value: unknown): Record<string, unknown> {
   return { value };
 }
 
-export function formatExecuteCallToolResult(res: ExecuteResponse): {
+export function formatExecuteCallToolResult(
+  res: ExecuteResponse,
+  opts?: { label?: string; format?: OutputFormat },
+): {
   isError: boolean;
   content: Array<Record<string, unknown>>;
   structuredContent: Record<string, unknown>;
@@ -317,21 +378,30 @@ export function formatExecuteCallToolResult(res: ExecuteResponse): {
   const enriched: ExecuteResponse = cacheTtlWarning
     ? { ...res, cacheTtlWarning }
     : res;
+  const outputFormat = opts?.format ?? resolveMcpOutputFormat();
 
   if (enriched.contentBlocks && enriched.contentBlocks.length > 0) {
     const { contentBlocks, ...jsonPayload } = enriched;
+    const text =
+      outputFormat === "json"
+        ? JSON.stringify(jsonPayload)
+        : formatExecuteResultMarkdown(jsonPayload, { label: opts?.label });
     return {
       isError: enriched.status !== "COMPLETED",
       content: [
-        { type: "text", text: JSON.stringify(jsonPayload) },
+        { type: "text", text },
         ...contentBlocks,
       ],
       structuredContent: toStructuredObject(jsonPayload),
     };
   }
+  const text =
+    outputFormat === "json"
+      ? JSON.stringify(enriched)
+      : formatExecuteResultMarkdown(enriched, { label: opts?.label });
   return {
     isError: enriched.status !== "COMPLETED",
-    content: [{ type: "text", text: JSON.stringify(enriched) }],
+    content: [{ type: "text", text }],
     structuredContent: toStructuredObject(enriched),
   };
 }
@@ -432,6 +502,17 @@ export function createCodeModeMcpServer(deps: {
           },
         },
       },
+      {
+        uri: CODEMODE_EXECUTE_CARD_URI,
+        name: "CodeMode Execute Card",
+        description: "Zero-bundle MCP App execution card rendering formatted tool-input and tool-result inline.",
+        mimeType: CODEMODE_EXECUTE_CARD_MIME,
+        _meta: {
+          ui: {
+            prefersBorder: false,
+          },
+        },
+      },
     ],
   }));
 
@@ -443,6 +524,17 @@ export function createCodeModeMcpServer(deps: {
             uri: CODEMODE_INSPECTOR_URI,
             mimeType: CODEMODE_INSPECTOR_MIME,
             text: renderInspectorHtml(),
+          },
+        ],
+      };
+    }
+    if (req.params.uri === CODEMODE_EXECUTE_CARD_URI) {
+      return {
+        contents: [
+          {
+            uri: CODEMODE_EXECUTE_CARD_URI,
+            mimeType: CODEMODE_EXECUTE_CARD_MIME,
+            text: renderExecuteCardHtml(),
           },
         ],
       };
@@ -466,9 +558,14 @@ export function createCodeModeMcpServer(deps: {
         agentId: typeof args.agent_id === "string" ? args.agent_id : undefined,
         projectId: typeof args.project_id === "string" ? args.project_id : undefined,
       });
+      const outputFormat = resolveMcpOutputFormat();
+      const structured = toStructuredObject(result);
       return {
-        content: [{ type: "text", text: JSON.stringify(result) }],
-        structuredContent: toStructuredObject(result),
+        content: [{
+          type: "text",
+          text: outputFormat === "json" ? JSON.stringify(result) : formatSearchResultMarkdown(structured),
+        }],
+        structuredContent: structured,
       };
     }
 
@@ -502,9 +599,14 @@ export function createCodeModeMcpServer(deps: {
         { count: details.length, capabilities: details },
         maxBytes,
       );
+      const outputFormat = resolveMcpOutputFormat();
+      const structured = toStructuredObject(bounded.value);
       return {
-        content: [{ type: "text", text: JSON.stringify(bounded.value) }],
-        structuredContent: toStructuredObject(bounded.value),
+        content: [{
+          type: "text",
+          text: outputFormat === "json" ? JSON.stringify(bounded.value) : formatCapabilityDetailsMarkdown(structured, maxBytes),
+        }],
+        structuredContent: structured,
       };
     }
 
@@ -527,10 +629,21 @@ export function createCodeModeMcpServer(deps: {
             }
           : undefined;
 
+      const label = typeof args.label === "string" && args.label.trim().length > 0
+        ? args.label.trim()
+        : undefined;
+
       if (mode === "plan") {
+        const resolvedCode = resolveCodeArgument({ code: args.code, code_lines: args.code_lines });
+        if (!resolvedCode.ok) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: JSON.stringify({ error: resolvedCode.error }) }],
+          };
+        }
         const planMode: "single" | "workflow" | "code" = Array.isArray(args.steps) && args.steps.length > 0
           ? "workflow"
-          : typeof args.code === "string" && args.code.trim().length > 0
+          : resolvedCode.code
             ? "code"
             : "single";
         const plan = deps.router.planExecution({
@@ -538,12 +651,16 @@ export function createCodeModeMcpServer(deps: {
           capabilityId: args.capability_id ? String(args.capability_id) : undefined,
           arguments: args.arguments ?? {},
           steps: args.steps,
-          code: typeof args.code === "string" ? args.code : undefined,
+          code: resolvedCode.code,
           allowedServers,
         });
+        const outputFormat = resolveMcpOutputFormat();
         return {
           isError: !plan.valid,
-          content: [{ type: "text", text: JSON.stringify(plan) }],
+          content: [{
+            type: "text",
+            text: outputFormat === "json" ? JSON.stringify(plan) : formatPlanResultMarkdown(plan),
+          }],
           structuredContent: toStructuredObject(plan),
         };
       }
@@ -591,7 +708,7 @@ export function createCodeModeMcpServer(deps: {
           agentContext,
           verify: args.verify,
         });
-        return formatExecuteCallToolResult(res);
+        return formatExecuteCallToolResult(res, { label });
       }
 
       if (mode === "workflow") {
@@ -619,14 +736,21 @@ export function createCodeModeMcpServer(deps: {
           idempotencyKey: typeof args.idempotency_key === "string" ? args.idempotency_key : undefined,
           agentContext,
         });
-        return formatExecuteCallToolResult(res);
+        return formatExecuteCallToolResult(res, { label });
       }
 
       if (mode === "code") {
-        if (args.snippet_id === undefined && (typeof args.code !== "string" || !args.code.trim())) {
+        const resolvedCode = resolveCodeArgument({ code: args.code, code_lines: args.code_lines });
+        if (!resolvedCode.ok) {
           return {
             isError: true,
-            content: [{ type: "text", text: JSON.stringify({ error: "code is required for mode='code'" }) }],
+            content: [{ type: "text", text: JSON.stringify({ error: resolvedCode.error }) }],
+          };
+        }
+        if (args.snippet_id === undefined && !resolvedCode.code) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: JSON.stringify({ error: "code_lines or code is required for mode='code'" }) }],
           };
         }
         if (args.snippet_id !== undefined && typeof args.snippet_id !== "string") {
@@ -639,7 +763,7 @@ export function createCodeModeMcpServer(deps: {
           }
         }
         const res = await deps.router.executeCode({
-          code: typeof args.code === "string" ? args.code : undefined,
+          code: resolvedCode.code,
           snippetId: args.snippet_id,
           saveAsSnippet: args.save_as_snippet,
           timeoutMs: args.timeout_ms,
@@ -649,7 +773,7 @@ export function createCodeModeMcpServer(deps: {
           approvalToken: args.approval_token,
           agentContext,
         }, deps.getWorkerdHost);
-        return formatExecuteCallToolResult(res);
+        return formatExecuteCallToolResult(res, { label });
       }
 
       return {
@@ -670,9 +794,14 @@ export function createCodeModeMcpServer(deps: {
           agentId: typeof args.agent_id === "string" ? args.agent_id : undefined,
         },
       );
+      const outputFormat = resolveMcpOutputFormat();
+      const structured = toStructuredObject(status);
       return {
-        content: [{ type: "text", text: JSON.stringify(status) }],
-        structuredContent: toStructuredObject(status),
+        content: [{
+          type: "text",
+          text: outputFormat === "json" ? JSON.stringify(status) : formatExecutionStatusMarkdown(structured),
+        }],
+        structuredContent: structured,
       };
     }
 

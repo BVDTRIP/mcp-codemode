@@ -6,6 +6,7 @@ import { orchestrateTurn } from "../discovery/orchestrate-turn.ts";
 import { CoordinatorError } from "../orchestration/agent-coordinator.ts";
 import { AgentTraceStore } from "../observability/trace-store.ts";
 import { redactSecrets } from "../security/redactor.ts";
+import { formatCliOutput, resolveCliOutputFormat } from "../formatting/output-formatter.ts";
 import type { AgentContext, VerificationOptions, WorkflowStepInput } from "../types.ts";
 
 export const AGENT_CLI_SUBCOMMANDS = new Set([
@@ -138,11 +139,24 @@ function formatError(code: string, message: string, suggestion: string, exitCode
   };
 }
 
-function formatOk(payload: unknown, exitCode = 0, compact = false): AgentCliCommandResult {
+function formatOk(
+  payload: unknown,
+  exitCode = 0,
+  compact = false,
+  args: string[] = [],
+): AgentCliCommandResult {
   const safe = redactSecrets(payload);
+  if (compact) {
+    return { exitCode, stdout: JSON.stringify(safe), stderr: "" };
+  }
+  const format = resolveCliOutputFormat({ isTTY: process.stdout.isTTY, args });
   return {
     exitCode,
-    stdout: compact ? JSON.stringify(safe) : JSON.stringify(safe, null, 2),
+    stdout: formatCliOutput(safe, {
+      isTTY: process.stdout.isTTY,
+      noColor: Boolean(process.env.NO_COLOR),
+      format,
+    }),
     stderr: "",
   };
 }

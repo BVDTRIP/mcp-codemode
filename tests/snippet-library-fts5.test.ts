@@ -58,6 +58,7 @@ async function call<T>(client: Client, name: string, args: Record<string, unknow
   assert.ok(Array.isArray(response.content));
   const first = response.content[0];
   assert.equal(first?.type, "text");
+  if (response.structuredContent) return response.structuredContent as T;
   return JSON.parse(first.text) as T;
 }
 

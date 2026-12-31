@@ -44,6 +44,19 @@ import {
 import { createCodeModeMcpServer } from "./codemode-mcp-server.ts";
 import { startHttpCodeModeServer } from "./http-server.ts";
 import { AGENT_BRIEF_SPEC, AGENT_CLI_SUBCOMMANDS, executeAgentCliCommand } from "./agent-cli.ts";
+import { formatCliOutput, resolveCliOutputFormat } from "../formatting/output-formatter.ts";
+
+function printCliPayload(payload: unknown, args: string[], title?: string): void {
+  const format = resolveCliOutputFormat({ isTTY: process.stdout.isTTY, args });
+  console.log(
+    formatCliOutput(payload, {
+      isTTY: process.stdout.isTTY,
+      noColor: Boolean(process.env.NO_COLOR),
+      format,
+      title,
+    }),
+  );
+}
 import {
   DEFAULT_IDLE_TTL_MS,
   getDefaultDaemonStatePath,
@@ -1273,7 +1286,7 @@ export async function runCli(argv: string[]): Promise<void> {
         onlyEnabledProfile: hasFlag("--only-enabled"),
         limit: Number.isFinite(limit) && limit > 0 ? limit : 8,
       });
-      console.log(JSON.stringify(result, null, 2));
+      printCliPayload(result, rest, "Search Capabilities");
     } finally {
       await runtime.close();
     }
@@ -1293,7 +1306,7 @@ export async function runCli(argv: string[]): Promise<void> {
         includeRawSchema: !hasFlag("--no-schema"),
         includeTypescript: !hasFlag("--no-ts"),
       });
-      console.log(JSON.stringify({ count: details.length, capabilities: details }, null, 2));
+      printCliPayload({ count: details.length, capabilities: details }, rest, "Capability Details");
     } finally {
       await runtime.close();
     }
@@ -1347,7 +1360,7 @@ export async function runCli(argv: string[]): Promise<void> {
             }
           : {}),
       });
-      console.log(JSON.stringify(res, null, 2));
+      printCliPayload(res, rest);
       if (res.status !== "COMPLETED") {
         process.exitCode = 1;
       }
@@ -1384,7 +1397,7 @@ export async function runCli(argv: string[]): Promise<void> {
         approvalExecutionId: getFlag("--execution-id"),
         approvalToken: getFlag("--approval-token"),
       });
-      console.log(JSON.stringify(res, null, 2));
+      printCliPayload(res, rest);
       if (res.status !== "COMPLETED") {
         process.exitCode = 1;
       }
@@ -1474,7 +1487,7 @@ export async function runCli(argv: string[]): Promise<void> {
         thresholds: { activationThreshold: threshold },
         decisionLogPath: path.join(REPO_ROOT, "data", "rizzo-decisions.jsonl"),
       });
-      console.log(JSON.stringify(decision, null, 2));
+      printCliPayload(decision, rest, "Capability Decision");
     } finally {
       await runtime.close();
     }

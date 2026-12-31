@@ -104,6 +104,10 @@ test("renderInspectorHtml emits zero-bundle modern HTML5/CSS3 with strict XSS sa
   assert.ok(html.includes("@container"), "must use CSS @container");
   assert.ok(html.includes("light-dark("), "must use CSS light-dark()");
   assert.ok(html.includes("content-visibility: auto"), "must use content-visibility: auto");
+  assert.ok(html.includes(":focus-visible"), "must include accessible focus-visible ring");
+  assert.ok(html.includes("exec-filter"), "must include execution search filter");
+  assert.ok(html.includes("dialog-copy"), "must include Copy JSON action in detail dialog");
+  assert.ok(html.includes("PENDING_CONFIRMATION"), "must map PENDING_CONFIRMATION consistently");
 
   // Zero external CDN scripts or stylesheets
   assert.doesNotMatch(html, /<script[^>]+src\s*=\s*["']https?:/i);

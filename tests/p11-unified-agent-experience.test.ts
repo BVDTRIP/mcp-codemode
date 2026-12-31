@@ -207,7 +207,7 @@ test("execute({ mode: 'plan', steps }) returns ExecutionPlan without invoking an
     });
     assert.notEqual(res.isError, true);
     assert.equal(h.getUpstreamCalls(), 0, "plan mode must never invoke upstream MCP tools");
-    const body = JSON.parse(((res.content as Array<{ text: string }>)[0]).text);
+    const body = (res.structuredContent ?? JSON.parse(((res.content as Array<{ text: string }>)[0]).text)) as Record<string, any>;
     assert.equal(body.valid, true);
     assert.ok(Array.isArray(body.waves) && body.waves.length >= 2);
     assert.equal(typeof body.riskScore, "number");
@@ -235,7 +235,7 @@ test("get_execution_status({ execution_id, include_explain: true }) returns veri
       },
     });
     assert.notEqual(execRes.isError, true);
-    const execBody = JSON.parse(((execRes.content as Array<{ text: string }>)[0]).text);
+    const execBody = (execRes.structuredContent ?? JSON.parse(((execRes.content as Array<{ text: string }>)[0]).text)) as Record<string, any>;
     assert.ok(execBody.executionId);
 
     // Seed P10 latency sample so explain includes latencyStats
@@ -249,7 +249,7 @@ test("get_execution_status({ execution_id, include_explain: true }) returns veri
       },
     });
     assert.notEqual(statusRes.isError, true);
-    const statusBody = JSON.parse(((statusRes.content as Array<{ text: string }>)[0]).text);
+    const statusBody = (statusRes.structuredContent ?? JSON.parse(((statusRes.content as Array<{ text: string }>)[0]).text)) as Record<string, any>;
     assert.ok(statusBody.explain, "expected explain block when include_explain: true");
     assert.equal(statusBody.explain.executionId, execBody.executionId);
     assert.ok(["verified", "unverified", "failed", "partial"].includes(statusBody.explain.verificationStatus));
@@ -281,7 +281,7 @@ test("get_capability_details with include_knowledge returns toolKnowledge and P1
       },
     });
     assert.notEqual(res.isError, true);
-    const body = JSON.parse(((res.content as Array<{ text: string }>)[0]).text);
+    const body = (res.structuredContent ?? JSON.parse(((res.content as Array<{ text: string }>)[0]).text)) as Record<string, any>;
     assert.equal(body.count, 1);
     assert.ok(body.capabilities[0].toolKnowledge);
     assert.equal(body.capabilities[0].latencyStats?.p95Ms, 25);
