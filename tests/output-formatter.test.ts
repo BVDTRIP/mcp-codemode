@@ -22,8 +22,8 @@ test("resolveMcpOutputFormat defaults to pretty and honors CODEMODE_OUTPUT_FORMA
   assert.equal(resolveMcpOutputFormat({ CODEMODE_OUTPUT_FORMAT: "JSON" }), "json");
 });
 
-test("resolveCliOutputFormat defaults to json when non-TTY and pretty when TTY unless --json", () => {
-  assert.equal(resolveCliOutputFormat({ isTTY: false, args: [], env: {} }), "json");
+test("resolveCliOutputFormat defaults to pretty with or without TTY unless JSON is requested", () => {
+  assert.equal(resolveCliOutputFormat({ isTTY: false, args: [], env: {} }), "pretty");
   assert.equal(resolveCliOutputFormat({ isTTY: true, args: [], env: {} }), "pretty");
   assert.equal(resolveCliOutputFormat({ isTTY: true, args: ["--json"], env: {} }), "json");
   assert.equal(resolveCliOutputFormat({ isTTY: false, args: ["--pretty"], env: {} }), "pretty");

@@ -37,7 +37,7 @@ export function resolveCliOutputFormat(opts?: {
   const envFmt = env.CODEMODE_CLI_FORMAT?.trim().toLowerCase();
   if (envFmt === "json") return "json";
   if (envFmt === "pretty") return "pretty";
-  return opts?.isTTY ? "pretty" : "json";
+  return "pretty";
 }
 
 export function stripAnsi(input: string): string {

@@ -47,11 +47,13 @@ import { startHttpCodeModeServer } from "./http-server.ts";
 import { AGENT_BRIEF_SPEC, AGENT_CLI_SUBCOMMANDS, executeAgentCliCommand } from "./agent-cli.ts";
 import { formatCliOutput, resolveCliOutputFormat } from "../formatting/output-formatter.ts";
 
-function printCliPayload(payload: unknown, args: string[], title?: string): void {
-  const format = resolveCliOutputFormat({ isTTY: process.stdout.isTTY, args });
-  console.log(
+function printCliPayload(payload: unknown, args: string[], title?: string, stream: "stdout" | "stderr" = "stdout"): void {
+  const output = process[stream];
+  const print = stream === "stderr" ? console.error : console.log;
+  const format = resolveCliOutputFormat({ isTTY: output.isTTY, args });
+  print(
     formatCliOutput(payload, {
-      isTTY: process.stdout.isTTY,
+      isTTY: output.isTTY,
       noColor: Boolean(process.env.NO_COLOR),
       format,
       title,
@@ -1055,19 +1057,17 @@ export async function runCli(argv: string[]): Promise<void> {
     try {
       const servers = runtime.registry.listServers();
       const caps = runtime.registry.listCapabilities({ includeCold: true });
-      console.log(
-        JSON.stringify(
-          {
-            activeProfile: runtime.getActiveProfile(),
-            enabledServers: Array.from(runtime.getEnabledServers()),
-            totalRegisteredServers: servers.length,
-            totalIndexedCapabilities: caps.length,
-            codexImport: runtime.codexImportSummary ?? null,
-            exposedGatewayTools: 4,
-          },
-          null,
-          2,
-        ),
+      printCliPayload(
+        {
+          activeProfile: runtime.getActiveProfile(),
+          enabledServers: Array.from(runtime.getEnabledServers()),
+          totalRegisteredServers: servers.length,
+          totalIndexedCapabilities: caps.length,
+          codexImport: runtime.codexImportSummary ?? null,
+          exposedGatewayTools: 4,
+        },
+        rest,
+        "Gateway Status",
       );
     } finally {
       await runtime.close();
@@ -1342,8 +1342,9 @@ export async function runCli(argv: string[]): Promise<void> {
         stdinText,
       });
     } catch (err) {
-      console.error(JSON.stringify({ status: "FAILED", error: err instanceof Error ? err.message : String(err) }));
-      process.exit(1);
+      printCliPayload({ status: "FAILED", error: err instanceof Error ? err.message : String(err) }, rest, "Execute", "stderr");
+      process.exitCode = 1;
+      return;
     }
     const timeoutRaw = getFlag("--timeout-ms");
     const maxBytesRaw = getFlag("--max-bytes");
@@ -1394,8 +1395,9 @@ export async function runCli(argv: string[]): Promise<void> {
         stdinText,
       });
     } catch (err) {
-      console.error(JSON.stringify({ status: "FAILED", error: err instanceof Error ? err.message : String(err) }));
-      process.exit(1);
+      printCliPayload({ status: "FAILED", error: err instanceof Error ? err.message : String(err) }, rest, "Code", "stderr");
+      process.exitCode = 1;
+      return;
     }
     const timeoutRaw = getFlag("--timeout-ms");
     const maxBytesRaw = getFlag("--max-bytes");
