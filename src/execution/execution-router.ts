@@ -42,6 +42,16 @@ import {
   resolveDefaultMaxResultBytes,
 } from "./payload-budget.ts";
 import { hashArgumentsForTrace, type AgentTraceStore } from "../observability/trace-store.ts";
+import type { ExecutionGovernor, LoopAdvisory } from "../governor/index.ts";
+
+export interface GovernorResponseAttachment {
+  advisory?: LoopAdvisory;
+  projectFacts?: string;
+}
+
+export type GovernedExecuteResponse = ExecuteResponse & {
+  governor?: GovernorResponseAttachment;
+};
 
 export interface UnwrappedMcpCall {
   ok: boolean;
@@ -65,6 +75,8 @@ export interface SingleExecuteInput {
   approvalToken?: string;
   parentExecutionId?: string;
   agentContext?: AgentContext;
+  projectId?: string;
+  sessionId?: string;
   verify?: VerificationOptions;
 }
 
@@ -82,6 +94,8 @@ export interface SingleExecuteInput {
   templateParams?: Record<string, unknown>;
   signal?: AbortSignal;
   agentContext?: AgentContext;
+  projectId?: string;
+  sessionId?: string;
 }
 
 export function unwrapCallToolResult(raw: {
@@ -661,6 +675,7 @@ export class ExecutionRouter {
   private readonly verificationEngine: VerificationEngine;
   private readonly adaptiveEngine?: AdaptivePerformanceEngine;
   private readonly traceStore?: AgentTraceStore;
+  private readonly governor?: ExecutionGovernor;
   private readonly planner: ExecutionPlanner;
   private readonly dagEngine: WorkflowDagEngine;
   private recordedCount = 0;
@@ -678,6 +693,7 @@ export class ExecutionRouter {
     verificationEngine?: VerificationEngine;
     adaptiveEngine?: AdaptivePerformanceEngine;
     traceStore?: AgentTraceStore;
+    governor?: ExecutionGovernor;
   }) {
     this.registry = deps.registry;
     this.connMgr = deps.connectionManager;
@@ -691,6 +707,7 @@ export class ExecutionRouter {
     this.verificationEngine = deps.verificationEngine ?? new VerificationEngine(this.registry.db);
     this.adaptiveEngine = deps.adaptiveEngine;
     this.traceStore = deps.traceStore;
+    this.governor = deps.governor;
     this.planner = new ExecutionPlanner(this.registry, this.policy, this.getEnabledServers);
     this.dagEngine = new WorkflowDagEngine({
       registry: this.registry,
@@ -743,14 +760,118 @@ export class ExecutionRouter {
     }
   }
 
+  private isEditCapability(capabilityId: string, riskClass?: string): boolean {
+    if (riskClass === "mutating" || riskClass === "destructive") {
+      return true;
+    }
+    const toolPart = capabilityId.includes("__")
+      ? capabilityId.slice(capabilityId.indexOf("__") + 2)
+      : capabilityId;
+    return /(?:^|[_-])(edit|write|apply_edits|patch|modify|update)(?:$|[_-])/i.test(toolPart);
+  }
+
+  private extractCommandOrTarget(
+    args?: Record<string, unknown>,
+    fallback?: string,
+  ): string | undefined {
+    if (args) {
+      for (const key of ["path", "file", "filePath", "target", "cmd", "command", "url"]) {
+        const val = args[key];
+        if (typeof val === "string" && val.trim().length > 0) {
+          return val.trim();
+        }
+      }
+    }
+    return fallback;
+  }
+
+  private extractServerId(capabilityId: string): string | undefined {
+    const cap = this.registry.getCapability(capabilityId);
+    if (cap) return cap.derived.serverId;
+    const sep = capabilityId.indexOf("__");
+    return sep > 0 ? capabilityId.slice(0, sep) : undefined;
+  }
+
+  private applyGovernorHooks(params: {
+    projectId?: string;
+    sessionId?: string;
+    agentContext?: AgentContext;
+    servers: Array<{ serverId: string; capabilityId?: string }>;
+    capabilityId: string;
+    ok: boolean;
+    isEdit?: boolean;
+    target?: string;
+    errorText?: string;
+    errorSignature?: string;
+  }): GovernorResponseAttachment | undefined {
+    if (!this.governor || !this.governor.isEnabled()) {
+      return undefined;
+    }
+    try {
+      const projectId = params.projectId ?? params.agentContext?.projectId ?? "default";
+      const sessionId = params.sessionId ?? params.agentContext?.sessionId ?? "default";
+
+      for (const entry of params.servers) {
+        if (entry.serverId) {
+          this.governor.pruner.recordServerUse(
+            projectId,
+            sessionId,
+            entry.serverId,
+            entry.capabilityId,
+          );
+        }
+      }
+
+      this.governor.facts.observeInvocation({
+        projectId,
+        sessionId,
+        capabilityId: params.capabilityId,
+        ok: params.ok,
+        errorText: params.errorText,
+        commandOrTarget: params.target,
+      });
+
+      const rawErrorSig = params.errorSignature ?? params.errorText;
+      const advisory = this.governor.loop.recordInvocation({
+        projectId,
+        sessionId,
+        capabilityId: params.capabilityId,
+        ok: params.ok,
+        isEdit: params.isEdit,
+        target: params.target !== undefined ? redactText(params.target) : undefined,
+        errorSignature: rawErrorSig !== undefined ? redactText(rawErrorSig) : undefined,
+      });
+
+      const projectFacts = this.governor.facts.consumeSessionInjection(projectId, sessionId);
+      if (!advisory && !projectFacts) {
+        return undefined;
+      }
+      return {
+        ...(advisory ? { advisory } : {}),
+        ...(projectFacts ? { projectFacts } : {}),
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  private attachGovernor(
+    resp: ExecuteResponse,
+    gov?: GovernorResponseAttachment,
+  ): GovernedExecuteResponse {
+    return gov ? { ...resp, governor: gov } : resp;
+  }
+
   async executeCode(
-    { snippetId, saveAsSnippet, code, ...options }: Omit<Parameters<WorkerdCodeModeHost["executeCode"]>[0], "code"> & {
+    { snippetId, saveAsSnippet, code, projectId, sessionId, ...options }: Omit<Parameters<WorkerdCodeModeHost["executeCode"]>[0], "code"> & {
       code?: string;
       snippetId?: string;
       saveAsSnippet?: SaveAsSnippetInput;
+      projectId?: string;
+      sessionId?: string;
     },
     getWorkerdHost: () => Promise<Pick<WorkerdCodeModeHost, "executeCode">>,
-  ): Promise<ExecuteResponse> {
+  ): Promise<GovernedExecuteResponse> {
     const started = Date.now();
     const store = this.snippetStore;
     const fail = (code: string, message: string, details?: unknown): ExecuteResponse => ({
@@ -790,29 +911,52 @@ export class ExecutionRouter {
       codePreflightWarnings.length > 0
         ? { ...rawResult, warnings: [...(rawResult.warnings ?? []), ...codePreflightWarnings] }
         : rawResult;
+
+    const codeGov = this.applyGovernorHooks({
+      projectId,
+      sessionId,
+      agentContext: options.agentContext,
+      servers: result.serversTouched.map((serverId) => ({ serverId })),
+      capabilityId: codeCapIds[0] ?? "codemode__execute_code",
+      ok: result.status === "COMPLETED",
+      isEdit: codeCapIds.some((id) =>
+        this.isEditCapability(id, this.registry.getCapability(id)?.enriched.riskClass),
+      ),
+      target: codeCapIds[0] ?? "codemode__execute_code",
+      errorText: result.status !== "COMPLETED" ? result.error?.message : undefined,
+      errorSignature: result.status !== "COMPLETED" ? (result.error?.message ?? result.error?.code) : undefined,
+    });
+    const governedResult = this.attachGovernor(result, codeGov);
+
     if (snippetId !== undefined) {
       try {
-        store?.recordRun(snippetId, result.status === "COMPLETED", result.durationMs);
+        store?.recordRun(snippetId, governedResult.status === "COMPLETED", governedResult.durationMs);
       } catch {
-        return { ...result, warnings: [...(result.warnings ?? []), "Snippet run statistics could not be recorded."] };
+        return {
+          ...governedResult,
+          warnings: [...(governedResult.warnings ?? []), "Snippet run statistics could not be recorded."],
+        };
       }
     }
-    if (result.status !== "COMPLETED" || !saveAsSnippet || !store) return result;
+    if (governedResult.status !== "COMPLETED" || !saveAsSnippet || !store) return governedResult;
 
     const source = saveAsSnippet.source ?? "auto";
-    if (source === "auto" && !shouldAutoSaveSnippet(code)) return result;
+    if (source === "auto" && !shouldAutoSaveSnippet(code)) return governedResult;
     try {
       const saved = store.save({
         code,
         name: saveAsSnippet.name,
         description: saveAsSnippet.description,
         tags: saveAsSnippet.tags,
-        requiredServers: [...new Set([...(saveAsSnippet.required_servers ?? []), ...result.serversTouched])],
+        requiredServers: [...new Set([...(saveAsSnippet.required_servers ?? []), ...governedResult.serversTouched])],
         source,
       });
-      return { ...result, savedSnippetId: saved.id };
+      return { ...governedResult, savedSnippetId: saved.id };
     } catch {
-      return { ...result, warnings: [...(result.warnings ?? []), "Snippet was not saved: it contained recognizable credentials or storage failed."] };
+      return {
+        ...governedResult,
+        warnings: [...(governedResult.warnings ?? []), "Snippet was not saved: it contained recognizable credentials or storage failed."],
+      };
     }
   }
 
@@ -1377,7 +1521,7 @@ export class ExecutionRouter {
     }
   }
 
-  async executeSingle(req: SingleExecuteInput): Promise<ExecuteResponse> {
+  async executeSingle(req: SingleExecuteInput): Promise<GovernedExecuteResponse> {
     const started = Date.now();
     const executionId = req.executionId ?? `exec_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const reqId = req.requestId ?? req.agentContext?.requestId;
@@ -1445,7 +1589,21 @@ export class ExecutionRouter {
         errorCode: outcome.code,
         durationMs,
       });
-      return resp;
+      const failServerId = this.extractServerId(req.capabilityId);
+      const failCap = this.registry.getCapability(req.capabilityId);
+      const failGov = this.applyGovernorHooks({
+        projectId: req.projectId,
+        sessionId: req.sessionId,
+        agentContext: req.agentContext,
+        servers: failServerId ? [{ serverId: failServerId, capabilityId: req.capabilityId }] : [],
+        capabilityId: req.capabilityId,
+        ok: false,
+        isEdit: this.isEditCapability(req.capabilityId, failCap?.enriched.riskClass),
+        target: this.extractCommandOrTarget(req.arguments, req.capabilityId),
+        errorText: outcome.message,
+        errorSignature: outcome.message || outcome.code,
+      });
+      return this.attachGovernor(resp, failGov);
     }
 
     const status = outcome.unwrapped.ok ? "COMPLETED" : "FAILED";
@@ -1563,10 +1721,65 @@ export class ExecutionRouter {
       durationMs,
     });
 
-    return resp;
+    const cap = this.registry.getCapability(outcome.canonicalId);
+    const singleErrText =
+      status === "FAILED"
+        ? outcome.unwrapped.text || "Upstream MCP tool returned isError: true"
+        : undefined;
+    const singleGov = this.applyGovernorHooks({
+      projectId: req.projectId,
+      sessionId: req.sessionId,
+      agentContext: req.agentContext,
+      servers: [{ serverId: outcome.serverId, capabilityId: outcome.canonicalId }],
+      capabilityId: outcome.canonicalId,
+      ok: status === "COMPLETED",
+      isEdit: this.isEditCapability(outcome.canonicalId, cap?.enriched.riskClass),
+      target: this.extractCommandOrTarget(req.arguments, outcome.canonicalId),
+      errorText: singleErrText,
+      errorSignature: singleErrText,
+    });
+    return this.attachGovernor(resp, singleGov);
   }
 
-  async executeWorkflow(req: WorkflowExecuteInput): Promise<ExecuteResponse> {
+  async executeWorkflow(req: WorkflowExecuteInput): Promise<GovernedExecuteResponse> {
+    const res = await this.executeWorkflowInternal(req);
+    const serverEntries: Array<{ serverId: string; capabilityId?: string }> = [];
+    const seenServers = new Set<string>();
+    for (const step of req.steps) {
+      const sid = this.extractServerId(step.capabilityId);
+      if (sid && res.serversTouched.includes(sid) && !seenServers.has(sid)) {
+        seenServers.add(sid);
+        serverEntries.push({ serverId: sid, capabilityId: step.capabilityId });
+      }
+    }
+    for (const sid of res.serversTouched) {
+      if (!seenServers.has(sid)) {
+        seenServers.add(sid);
+        serverEntries.push({ serverId: sid });
+      }
+    }
+    const primaryCapId =
+      res.partialWorkflow?.failedStep?.capabilityId ??
+      req.steps[0]?.capabilityId ??
+      "codemode__workflow";
+    const wfGov = this.applyGovernorHooks({
+      projectId: req.projectId,
+      sessionId: req.sessionId,
+      agentContext: req.agentContext,
+      servers: serverEntries,
+      capabilityId: primaryCapId,
+      ok: res.status === "COMPLETED",
+      isEdit: req.steps.some((s) =>
+        this.isEditCapability(s.capabilityId, this.registry.getCapability(s.capabilityId)?.enriched.riskClass),
+      ),
+      target: primaryCapId,
+      errorText: res.status !== "COMPLETED" ? res.error?.message : undefined,
+      errorSignature: res.status !== "COMPLETED" ? (res.error?.message ?? res.error?.code) : undefined,
+    });
+    return this.attachGovernor(res, wfGov);
+  }
+
+  private async executeWorkflowInternal(req: WorkflowExecuteInput): Promise<ExecuteResponse> {
     if (isP8Enabled() && this.agentCoordinator && req.executionId && req.agentContext) {
       try {
         this.agentCoordinator.assertSessionOwnership(req.executionId, req.agentContext.agentId);

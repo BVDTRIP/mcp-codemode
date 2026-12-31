@@ -21,6 +21,7 @@ import { AgentCoordinator } from "../orchestration/agent-coordinator.ts";
 import { VerificationEngine } from "../verification/verification-engine.ts";
 import { AdaptivePerformanceEngine } from "../performance/adaptive-engine.ts";
 import { AgentTraceStore } from "../observability/trace-store.ts";
+import { ExecutionGovernor } from "../governor/index.ts";
 import { extractSecretValuesFromConfig, redactText } from "../security/redactor.ts";
 import { startLoopbackBridge, type LoopbackBridgeHandle } from "../bridge/loopback-rpc-server.ts";
 import { WorkerdCodeModeHost } from "../worker/workerd-host.ts";
@@ -105,6 +106,7 @@ export interface GatewayRuntime {
   verificationEngine?: VerificationEngine;
   adaptiveEngine?: AdaptivePerformanceEngine;
   traceStore?: AgentTraceStore;
+  governor?: ExecutionGovernor;
   getEnabledServers: () => Set<string>;
   getActiveProfile: () => string;
   codexImportSummary?: CodexImportResult["summary"];
@@ -441,6 +443,8 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
     getEnabledServers: () => enabledSet,
   });
 
+  const governor = new ExecutionGovernor(registry.db);
+
   const discovery = new CapabilityDiscoveryEngine(
     registry,
     () => enabledSet,
@@ -449,6 +453,7 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
     operationalMemory,
     adaptiveEngine,
     traceStore,
+    governor,
   );
 
   const router = new ExecutionRouter({
@@ -464,6 +469,7 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
     verificationEngine,
     adaptiveEngine,
     traceStore,
+    governor,
   });
 
   const rawExecMode = (opts.executionMode ?? process.env.CODEMODE_EXECUTION_MODE ?? "local")
@@ -658,6 +664,11 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
         }
       }
     } finally {
+      try {
+        governor.loop.flushActiveTurns();
+      } catch {
+        // Best-effort flush before closing registry DB
+      }
       registry.close();
     }
   };
@@ -674,6 +685,7 @@ export async function createGatewayRuntime(opts: GatewayRuntimeOptions = {}): Pr
     verificationEngine,
     adaptiveEngine,
     traceStore,
+    governor,
     getEnabledServers: () => enabledSet,
     getActiveProfile: () => activeProfile,
     ...(codexImportSummary ? { codexImportSummary } : {}),

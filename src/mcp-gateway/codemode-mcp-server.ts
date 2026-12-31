@@ -10,6 +10,7 @@ import {
   RootsListChangedNotificationSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { CapabilityDiscoveryEngine } from "../discovery/discovery-engine.ts";
+import type { ExecutionGovernor } from "../governor/index.ts";
 import {
   DEFAULT_MAX_RESULT_BYTES,
   boundExecutionPayload,
@@ -313,6 +314,10 @@ export const CODEMODE_EXPOSED_TOOLS = [
           type: "string",
           description: "Optional agent_id filter for history listing",
         },
+        project_id: {
+          type: "string",
+          description: "Optional project_id for Execution Governor status summary",
+        },
       },
       additionalProperties: false,
     },
@@ -445,6 +450,8 @@ export function createCodeModeMcpServer(deps: {
   router: ExecutionRouter;
   getWorkerdHost: () => Promise<Pick<WorkerdCodeModeHost, "executeCode">>;
   onWorkspaceRootChanged?: (rootPath: string | undefined) => void;
+  governor?: ExecutionGovernor;
+  getEnabledServers?: () => Set<string>;
 }): Server {
   const server = new Server(
     { name: "mcp-codemode-gateway", version: "0.1.0" },
@@ -557,6 +564,7 @@ export function createCodeModeMcpServer(deps: {
         includeMemory: args.include_memory ?? false,
         agentId: typeof args.agent_id === "string" ? args.agent_id : undefined,
         projectId: typeof args.project_id === "string" ? args.project_id : undefined,
+        sessionId: typeof args.session_id === "string" ? args.session_id : undefined,
       });
       const outputFormat = resolveMcpOutputFormat();
       const structured = toStructuredObject(result);
@@ -615,17 +623,20 @@ export function createCodeModeMcpServer(deps: {
       const allowedServers = Array.isArray(args.allowed_servers)
         ? args.allowed_servers.map(String)
         : undefined;
+      const projectId =
+        typeof args.project_id === "string" && args.project_id.trim().length > 0
+          ? args.project_id.trim()
+          : undefined;
+      const sessionId =
+        typeof args.session_id === "string" && args.session_id.trim().length > 0
+          ? args.session_id.trim()
+          : undefined;
       const agentContext: AgentContext | undefined =
         typeof args.agent_id === "string" && args.agent_id.trim().length > 0
           ? {
               agentId: args.agent_id.trim(),
-              sessionId:
-                typeof args.session_id === "string" && args.session_id.trim().length > 0
-                  ? args.session_id.trim()
-                  : `mcp_${Date.now()}`,
-              ...(typeof args.project_id === "string" && args.project_id.trim().length > 0
-                ? { projectId: args.project_id.trim() }
-                : {}),
+              sessionId: sessionId ?? `mcp_${Date.now()}`,
+              ...(projectId ? { projectId } : {}),
             }
           : undefined;
 
@@ -706,6 +717,8 @@ export function createCodeModeMcpServer(deps: {
           executionId: args.execution_id,
           approvalToken: args.approval_token,
           agentContext,
+          projectId,
+          sessionId,
           verify: args.verify,
         });
         return formatExecuteCallToolResult(res, { label });
@@ -735,6 +748,8 @@ export function createCodeModeMcpServer(deps: {
           approvalToken: args.approval_token,
           idempotencyKey: typeof args.idempotency_key === "string" ? args.idempotency_key : undefined,
           agentContext,
+          projectId,
+          sessionId,
         });
         return formatExecuteCallToolResult(res, { label });
       }
@@ -772,6 +787,8 @@ export function createCodeModeMcpServer(deps: {
           approvalExecutionId: args.execution_id,
           approvalToken: args.approval_token,
           agentContext,
+          projectId,
+          sessionId,
         }, deps.getWorkerdHost);
         return formatExecuteCallToolResult(res, { label });
       }
@@ -794,12 +811,32 @@ export function createCodeModeMcpServer(deps: {
           agentId: typeof args.agent_id === "string" ? args.agent_id : undefined,
         },
       );
+      const projectId =
+        typeof args.project_id === "string" && args.project_id.trim().length > 0
+          ? args.project_id.trim()
+          : undefined;
+      const routerInternal = deps.router as unknown as {
+        governor?: ExecutionGovernor;
+        getEnabledServers?: () => Set<string>;
+      };
+      const governor = deps.governor ?? routerInternal.governor;
+      const getEnabled = deps.getEnabledServers ?? routerInternal.getEnabledServers;
+      const payload =
+        governor && (args.include_explain === true || projectId !== undefined)
+          ? {
+              ...status,
+              governor: governor.getStatus(
+                projectId ?? "default",
+                getEnabled ? Array.from(getEnabled()) : [],
+              ),
+            }
+          : status;
       const outputFormat = resolveMcpOutputFormat();
-      const structured = toStructuredObject(status);
+      const structured = toStructuredObject(payload);
       return {
         content: [{
           type: "text",
-          text: outputFormat === "json" ? JSON.stringify(status) : formatExecutionStatusMarkdown(structured),
+          text: outputFormat === "json" ? JSON.stringify(payload) : formatExecutionStatusMarkdown(structured),
         }],
         structuredContent: structured,
       };

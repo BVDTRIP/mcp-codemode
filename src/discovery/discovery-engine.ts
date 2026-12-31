@@ -4,6 +4,7 @@ import { isP10Enabled, type AdaptivePerformanceEngine } from "../performance/ada
 import type { McpRegistry } from "../registry/sqlite-registry.ts";
 import type { SnippetHit, SnippetStore } from "../snippets/snippet-store.ts";
 import type { AgentTraceStore } from "../observability/trace-store.ts";
+import type { ExecutionGovernor } from "../governor/index.ts";
 import type {
   CapabilityDetailRecord,
   CapabilityRecord,
@@ -241,6 +242,7 @@ export class CapabilityDiscoveryEngine {
     private readonly operationalMemory?: OperationalMemory,
     private readonly adaptiveEngine?: AdaptivePerformanceEngine,
     private readonly traceStore?: AgentTraceStore,
+    private readonly governor?: ExecutionGovernor,
   ) {}
 
   private getOrBuildCorpus(): IndexedCapabilityDoc[] {
@@ -324,8 +326,22 @@ export class CapabilityDiscoveryEngine {
     const includeCold = (params.includeCold ?? true) && !params.onlyEnabledProfile;
     const corpus = this.getOrBuildCorpus();
 
+    let prunedServers: Set<string> | undefined;
+    if (this.governor && this.governor.isEnabled()) {
+      try {
+        const projectId = params.projectId ?? "default";
+        this.governor.pruner.recordSessionPrompt(projectId, params.sessionId ?? "default");
+        if (!params.serverId) {
+          prunedServers = this.governor.pruner.getPrunedServers(projectId);
+        }
+      } catch {
+        // Non-fatal: never break discovery if governor internals fail
+      }
+    }
+
     const scoped = corpus.filter((d) => {
       if (params.serverId && d.cap.derived.serverId !== params.serverId) return false;
+      if (!params.serverId && prunedServers?.has(d.cap.derived.serverId)) return false;
       if (!includeCold && !enabledSet.has(d.cap.derived.serverId)) return false;
       return true;
     });

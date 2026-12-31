@@ -5,6 +5,7 @@ import type { GatewayRuntime } from "./cli-runtime.ts";
 import { orchestrateTurn } from "../discovery/orchestrate-turn.ts";
 import { CoordinatorError } from "../orchestration/agent-coordinator.ts";
 import { AgentTraceStore } from "../observability/trace-store.ts";
+import { ExecutionGovernor } from "../governor/index.ts";
 import { redactSecrets } from "../security/redactor.ts";
 import { formatCliOutput, resolveCliOutputFormat } from "../formatting/output-formatter.ts";
 import type { AgentContext, VerificationOptions, WorkflowStepInput } from "../types.ts";
@@ -22,6 +23,7 @@ export const AGENT_CLI_SUBCOMMANDS = new Set([
   "context",
   "diagnostics",
   "audit",
+  "governor",
 ]);
 
 export const AGENT_BRIEF_SPEC = {
@@ -52,6 +54,7 @@ export const AGENT_BRIEF_SPEC = {
     context: "Inspect schema/payload token economy, snippets, tool knowledge, shared context",
     diagnostics: "Detect duplicate calls, failure clusters, timeouts, and P50/P95/P99 latency",
     audit: "Chronological redacted audit & policy timeline (--export <path>)",
+    governor: "Inspect/manage Execution Governor: status, facts, prune <serverId>, unprune <serverId>",
     tui: "Interactive native terminal operations workspace (TTY only, or --snapshot)",
   },
 } as const;
@@ -101,6 +104,7 @@ const AGENT_VALUE_FLAGS = new Set([
   "--verify",
   "--export",
   "--window-ms",
+  "--reason",
 ]);
 
 function parseFlags(args: string[]) {
@@ -612,6 +616,64 @@ export async function executeAgentCliCommand(
       return formatOk({ ...payload, exportedTo: resolved }, 0, compact);
     }
     return formatOk(payload, 0, compact);
+  }
+
+  if (subcmd === "governor") {
+    const governor = runtime.governor ?? new ExecutionGovernor(runtime.registry.db);
+    const action = positionals[0] ?? "status";
+    const projectId = (getFlag("--project") ?? process.env.CODEMODE_PROJECT_ID ?? "default").trim() || "default";
+
+    if (action === "status") {
+      const enabledServerIds = Array.from(runtime.getEnabledServers());
+      const snapshot = governor.getStatus(projectId, enabledServerIds);
+      return formatOk(snapshot, 0, compact, rest);
+    }
+
+    if (action === "facts") {
+      const facts = governor.facts.getProjectFacts(projectId);
+      return formatOk(facts, 0, compact, rest);
+    }
+
+    if (action === "prune") {
+      const serverId = positionals[1] ?? getFlag("--server");
+      if (!serverId) {
+        return formatError(
+          "MISSING_REQUIRED_ARGUMENT",
+          "serverId is required for 'governor prune'.",
+          "Run: mcp-codemode governor prune <serverId> [--project <id>] [--reason <text>] [--json]",
+          2,
+        );
+      }
+      const reason = getFlag("--reason");
+      const pruned = governor.pruner.pruneServer(projectId, serverId, reason);
+      return formatOk(
+        { ok: pruned, serverId, projectId, protected: !pruned },
+        pruned ? 0 : 1,
+        compact,
+        rest,
+      );
+    }
+
+    if (action === "unprune") {
+      const serverId = positionals[1] ?? getFlag("--server");
+      if (!serverId) {
+        return formatError(
+          "MISSING_REQUIRED_ARGUMENT",
+          "serverId is required for 'governor unprune'.",
+          "Run: mcp-codemode governor unprune <serverId> [--project <id>] [--json]",
+          2,
+        );
+      }
+      const unpruned = governor.pruner.unpruneServer(projectId, serverId);
+      return formatOk({ ok: unpruned, serverId, projectId }, 0, compact, rest);
+    }
+
+    return formatError(
+      "UNKNOWN_GOVERNOR_ACTION",
+      `Unsupported governor action '${action}'.`,
+      "Usage: mcp-codemode governor <status|facts|prune|unprune> [--project <id>] [--reason <text>] [--json]",
+      2,
+    );
   }
 
   return formatError(

@@ -1,4 +1,5 @@
 import type { ExecuteResponse, ExecutionPlan } from "../types.ts";
+import type { LoopAdvisory } from "../governor/types.ts";
 
 export type OutputFormat = "pretty" | "json";
 
@@ -215,7 +216,12 @@ function formatDataSection(data: unknown, maxChars: number): string[] {
 }
 
 export function formatExecuteResultMarkdown(
-  res: ExecuteResponse,
+  res: ExecuteResponse & {
+    governor?: {
+      advisory?: Pick<LoopAdvisory, "kind" | "message"> & Partial<LoopAdvisory>;
+      projectFacts?: string;
+    };
+  },
   opts?: { label?: string; maxChars?: number },
 ): string {
   const maxChars = opts?.maxChars ?? DEFAULT_MAX_DATA_CHARS;
@@ -304,6 +310,17 @@ export function formatExecuteResultMarkdown(
   }
   if (notes.length > 0) {
     sections.push(["### Notes", "", ...notes].join("\n"));
+  }
+
+  if (res.governor?.advisory?.message) {
+    const kind = normalizeText(String(res.governor.advisory.kind ?? "notice"));
+    sections.push(`> Governor (${kind}): ${normalizeText(res.governor.advisory.message)}`);
+  }
+  if (res.governor?.projectFacts) {
+    const factLines = normalizeText(res.governor.projectFacts)
+      .split("\n")
+      .map((line) => `> ${line}`);
+    sections.push(["> Governor (facts):", ...factLines].join("\n"));
   }
 
   return stripAnsi(sections.join("\n\n"));
@@ -418,6 +435,22 @@ export function formatExecutionStatusMarkdown(status: Record<string, unknown>): 
       }
     }
     sections.push(lines.join("\n"));
+  }
+  if (status.governor && typeof status.governor === "object") {
+    const gov = status.governor as Record<string, unknown>;
+    const env =
+      gov.envelope && typeof gov.envelope === "object"
+        ? (gov.envelope as Record<string, unknown>)
+        : undefined;
+    const p90 = env && env.p90 !== null && env.p90 !== undefined ? String(env.p90) : "n/a";
+    const threshold =
+      env && env.effectiveThreshold !== undefined ? String(env.effectiveThreshold) : "?";
+    const prunedCount = Array.isArray(gov.prunedServers) ? gov.prunedServers.length : 0;
+    const proposalsCount = Array.isArray(gov.pruneProposals) ? gov.pruneProposals.length : 0;
+    const factsCount = typeof gov.activeFacts === "number" ? gov.activeFacts : 0;
+    sections.push(
+      `**GOVERNOR** · ${gov.enabled ? "enabled" : "disabled"} · p90=${p90} (threshold=${threshold}) · facts=${factsCount} · pruned=${prunedCount} · proposals=${proposalsCount}`,
+    );
   }
   if (sections.length === 0) {
     const { block } = fencedBlock(safeJsonStringify(stripEmptyNoise(status), 2), "json", 4000);
