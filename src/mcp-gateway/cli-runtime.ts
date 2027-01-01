@@ -853,10 +853,15 @@ export async function runCli(argv: string[]): Promise<void> {
       onWorkspaceRootChanged: runtime.setDefaultWorkspaceCwd,
     });
     const transport = new StdioServerTransport();
+    let closing = false;
     const cleanup = async () => {
+      if (closing) return;
+      closing = true;
       await runtime.close();
       process.exit(0);
     };
+    transport.onclose = () => void cleanup();
+    process.stdin.once("end", () => setImmediate(() => void cleanup()));
     process.once("SIGINT", () => void cleanup());
     process.once("SIGTERM", () => void cleanup());
     await server.connect(transport);

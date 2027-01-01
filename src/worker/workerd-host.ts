@@ -45,13 +45,15 @@ function normalizeForStripComparison(source: string): string {
 export async function stripTypeScriptForSandbox(
   code: string,
 ): Promise<{ js: string; stripped: boolean }> {
-  const transformed = await esbuild.transform(code, {
+  const isAnonFnExpr = /^\s*(?:async\s+)?function\s*\(/.test(code);
+  const input = isAnonFnExpr ? `(${code}\n)` : code;
+  const transformed = await esbuild.transform(input, {
     loader: "ts",
     target: "es2022",
     legalComments: "none",
   });
   const js = transformed.code.trim().replace(/;\s*$/, "").trimEnd();
-  const stripped = normalizeForStripComparison(js) !== normalizeForStripComparison(code);
+  const stripped = normalizeForStripComparison(js) !== normalizeForStripComparison(input);
   return { js, stripped };
 }
 

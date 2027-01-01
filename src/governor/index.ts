@@ -88,9 +88,9 @@ export class ExecutionGovernor {
     this.experience = new ExperienceEngine(db, this.config.experience);
     this.optimizer = new ResourceOptimizer(db, this.config.resourceOptimizer);
     this.guard = new ExecutionGuard(db, {
-      thresholds: this.config.executionGuard.thresholds,
+      thresholds: { ...this.config.executionGuard.thresholds, ...opts?.thresholds },
       readLoopRepeatThreshold: this.config.executionGuard.readLoopRepeatThreshold,
-      maxNudges: this.config.executionGuard.maxNudges,
+      maxNudges: opts?.thresholds?.maxNudges ?? this.config.executionGuard.maxNudges,
       turnIdleMs: opts?.turnIdleMs,
     });
     this.context = new ContextOptimizer(this.config.contextOptimizer);
@@ -239,7 +239,7 @@ export class ExecutionGovernor {
     const base: GovernorStatusSnapshot = {
       enabled: mode !== "disabled",
       projectId,
-      envelope: this.loop.getEnvelope(projectId),
+      envelope: this.guard.getEnvelope(projectId),
       activeFacts: this.experience.listFacts(projectId).filter((fact) => fact.confirmations >= this.config.experience.minConfirmations).length,
       prunedServers: Array.from(this.pruner.getPrunedServers(projectId)).sort(),
       pruneProposals: this.pruner.computeProposals(projectId, enabledServers),

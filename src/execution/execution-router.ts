@@ -769,14 +769,11 @@ export class ExecutionRouter {
     }
   }
 
-  private isEditCapability(capabilityId: string, riskClass?: string): boolean {
-    if (riskClass === "mutating" || riskClass === "destructive") {
-      return true;
-    }
+  private isEditCapability(capabilityId: string, _riskClass?: string): boolean {
     const toolPart = capabilityId.includes("__")
       ? capabilityId.slice(capabilityId.indexOf("__") + 2)
       : capabilityId;
-    return /(?:^|[_-])(edit|write|apply_edits|patch|modify|update)(?:$|[_-])/i.test(toolPart);
+    return /(?:^|[_-])(edit|write|apply_edits|patch|modify|update|create_file|replace)(?:$|[_-])/i.test(toolPart);
   }
 
   private extractCommandOrTarget(
@@ -810,33 +807,15 @@ export class ExecutionRouter {
     if (!this.governor || !this.governor.isIntervening()) {
       return undefined;
     }
-    try {
-      const projectId = params.projectId ?? params.agentContext?.projectId ?? "default";
-      const sessionId = params.sessionId ?? params.agentContext?.sessionId ?? "default";
-
-      const rawErrorSig = params.errorSignature ?? params.errorText;
-      const legacyAdvisory = this.governor.config.executionGuard.enabled ? this.governor.loop.recordInvocation({
-        projectId,
-        sessionId,
-        capabilityId: params.capabilityId,
-        ok: params.ok,
-        isEdit: params.isEdit,
-        target: params.target !== undefined ? redactText(params.target) : undefined,
-        errorSignature: rawErrorSig !== undefined ? redactText(rawErrorSig) : undefined,
-      }) : undefined;
-
-      const advisory = params.advisory ?? legacyAdvisory;
-      const projectFacts = params.projectFacts;
-      if (!advisory && !projectFacts) {
-        return undefined;
-      }
-      return {
-        ...(advisory ? { advisory } : {}),
-        ...(projectFacts ? { projectFacts } : {}),
-      };
-    } catch {
-      return params.advisory ? { advisory: params.advisory } : undefined;
+    const advisory = params.advisory;
+    const projectFacts = params.projectFacts;
+    if (!advisory && !projectFacts) {
+      return undefined;
     }
+    return {
+      ...(advisory ? { advisory } : {}),
+      ...(projectFacts ? { projectFacts } : {}),
+    };
   }
 
   private attachGovernor(
@@ -847,11 +826,11 @@ export class ExecutionRouter {
   ): GovernedExecuteResponse {
     try {
       if (this.governor?.isObserving() && this.governor.config.contextOptimizer.enabled &&
-          scope?.sessionId && resp.status === "COMPLETED" && resp.data !== undefined) {
+          resp.status === "COMPLETED" && resp.data !== undefined) {
         const payloadText = typeof resp.data === "string" ? resp.data : JSON.stringify(resp.data);
         if (payloadText && payloadText.length <= 256_000) {
           const contextAdvisory = this.governor.observeReturnedPayload({
-            projectId: scope.projectId ?? "default", sessionId: scope.sessionId,
+            projectId: scope?.projectId ?? "default", sessionId: scope?.sessionId ?? "default",
             capabilityId: capabilityId ?? `codemode__${resp.mode}`, payloadText,
           });
           if (contextAdvisory) gov = { ...gov, contextAdvisory };
@@ -1276,9 +1255,9 @@ export class ExecutionRouter {
           errorText,
         });
         if (advisory) scope?.onAdvisory?.(advisory);
-        if (!ok && projectId && sessionId && errorText && scope?.onFacts) {
+        if (!ok && errorText && scope?.onFacts) {
           const facts = this.governor.retrieveContextualFacts({
-            projectId, sessionId, capabilityId: canonicalId, target, query: redactText(errorText).slice(0, 2048),
+            projectId: projectId ?? "default", sessionId: sessionId ?? "default", capabilityId: canonicalId, target, query: redactText(errorText).slice(0, 2048),
           });
           if (facts) scope.onFacts(facts);
         }
@@ -1346,12 +1325,19 @@ export class ExecutionRouter {
       }
     }
 
+    const argTimeoutMs =
+      typeof args.timeout_ms === "number" && Number.isFinite(args.timeout_ms) && args.timeout_ms > 0
+        ? Math.min(args.timeout_ms + 5_000, 660_000)
+        : undefined;
+    const effectiveCallTimeoutMs =
+      params.timeoutMs ?? Math.max(cap.enriched.timeoutMs ?? 30_000, argTimeoutMs ?? 0);
+
     const callUpstream = () =>
       this.connMgr.callTool(
         serverId,
         cap.original.toolName,
         args,
-        params.timeoutMs ?? cap.enriched.timeoutMs,
+        effectiveCallTimeoutMs,
         {
           signal: params.signal,
           readOnlyHint,
@@ -1402,16 +1388,24 @@ export class ExecutionRouter {
             );
           } else if (isMutation) {
             const resourceKey = coordinator.extractResourceKey(serverId, cap.original.toolName, args);
-            const releaseLock = await coordinator.acquireWriteLock(
-              resourceKey,
-              effectiveAgentCtx.agentId,
-              effectiveAgentCtx.sessionId,
-              "wait",
-            );
-            try {
+            // ponytail: skip coarse tool-level mutex for concurrent shell tools (fastsh); add per-cwd locking only if needed
+            const isCoarseShellLock =
+              (serverId === "fastsh" || serverId.includes("fastsh")) &&
+              resourceKey === `${serverId}:${cap.original.toolName}`;
+            if (isCoarseShellLock) {
               raw = await callUpstream();
-            } finally {
-              releaseLock();
+            } else {
+              const releaseLock = await coordinator.acquireWriteLock(
+                resourceKey,
+                effectiveAgentCtx.agentId,
+                effectiveAgentCtx.sessionId,
+                "wait",
+              );
+              try {
+                raw = await callUpstream();
+              } finally {
+                releaseLock();
+              }
             }
           } else {
             raw = await callUpstream();
