@@ -1206,9 +1206,21 @@ export class ExecutionRouter {
       };
     }
 
-    const args = params.arguments ?? {};
+    const rawArgs = params.arguments ?? {};
+    const inputSchema = cap.original.inputSchema;
+    const schemaProps =
+      inputSchema && typeof inputSchema.properties === "object" && inputSchema.properties !== null
+        ? (inputSchema.properties as Record<string, unknown>)
+        : undefined;
+    // ponytail: strip host-injected `reason` only when strict upstream schema omits it; extend list if host adds other wrapper keys
+    const args =
+      "reason" in rawArgs &&
+      inputSchema?.additionalProperties === false &&
+      (!schemaProps || !("reason" in schemaProps))
+        ? Object.fromEntries(Object.entries(rawArgs).filter(([k]) => k !== "reason"))
+        : rawArgs;
     const validation = validateToolArguments(
-      cap.original.inputSchema,
+      inputSchema,
       args,
       `${canonicalId}:${cap.original.rawSchemaSha256}`,
     );
@@ -1388,11 +1400,14 @@ export class ExecutionRouter {
             );
           } else if (isMutation) {
             const resourceKey = coordinator.extractResourceKey(serverId, cap.original.toolName, args);
-            // ponytail: skip coarse tool-level mutex for concurrent shell tools (fastsh); add per-cwd locking only if needed
+            // ponytail: skip coarse tool-level mutex for concurrent shell tools (fastsh) and read-only capability-wiki lookups; add per-cwd locking only if needed
             const isCoarseShellLock =
               (serverId === "fastsh" || serverId.includes("fastsh")) &&
               resourceKey === `${serverId}:${cap.original.toolName}`;
-            if (isCoarseShellLock) {
+            const isCapWikiReadLock =
+              serverId === "capability-wiki" &&
+              /^(search|load|read|get|plan)_/.test(cap.original.toolName);
+            if (isCoarseShellLock || isCapWikiReadLock) {
               raw = await callUpstream();
             } else {
               const releaseLock = await coordinator.acquireWriteLock(
