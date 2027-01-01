@@ -44,6 +44,18 @@ test("renderExecuteCardHtml produces zero-bundle MCP App HTML with SEP-1865 tool
   assert.match(html, /summary-label::before/, "must provide visible disclosure chevron on summary");
   assert.match(html, /:focus-visible/, "must include accessible focus-visible ring");
   assert.doesNotMatch(html, /\.innerHTML\s*=/, "Execute card must never use innerHTML for untrusted tool data");
+
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch && scriptMatch[1], "Execute card must contain an inline <script>");
+  assert.doesNotThrow(
+    () => new Function(scriptMatch[1]),
+    "Execute card inline <script> must be syntactically valid JavaScript",
+  );
+  assert.match(
+    scriptMatch[1],
+    /msg\.id\s*===\s*initReqId\s*&&\s*msg\.result[\s\S]*?ui\/notifications\/initialized/,
+    "SEP-1865 handshake must send ui/notifications/initialized only after ui/initialize result",
+  );
 });
 
 test("MCP gateway exposes execute._meta.ui and serves ui://codemode/execute-card.html alongside inspector.html", async () => {

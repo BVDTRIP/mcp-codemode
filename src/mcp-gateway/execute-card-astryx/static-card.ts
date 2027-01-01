@@ -336,11 +336,12 @@ body {
     let formatted = ""; let title = "Request";
     if (Array.isArray(args.code_lines) && args.code_lines.length > 0) {
       title = "Code (" + args.code_lines.length + " lines)";
-      formatted = args.code_lines.join("\n");
+      formatted = args.code_lines.join("\\n");
     } else if (typeof args.code === "string" && args.code.trim()) {
-      const lines = args.code.replace(/\\r\n/g, "\n").split("\n");
+      const normalized = args.code.replace(/\\r\\n/g, "\\n");
+      const lines = normalized.split("\\n");
       title = "Code (" + lines.length + " lines)";
-      formatted = args.code.replace(/\\r\n/g, "\n");
+      formatted = normalized;
     } else if (typeof args.capability_id === "string") {
       title = "Call · " + args.capability_id;
       formatted = JSON.stringify(args.arguments || {}, null, 2);
@@ -360,7 +361,7 @@ body {
 
   function setOutputText(text) {
     outputPre.textContent = text;
-    outputTitle.textContent = text ? "Output (" + text.split("\n").length + " lines)" : "Output";
+    outputTitle.textContent = text ? "Output (" + text.split("\\n").length + " lines)" : "Output";
     outputSection.classList.remove("hidden");
     notifySize();
   }
@@ -405,10 +406,40 @@ body {
     notifySize();
   });
 
+  function applyHostContext(ctx) {
+    if (!ctx || typeof ctx !== "object") return;
+    if (ctx.theme === "dark" || ctx.theme === "light") {
+      root.setAttribute("data-theme", ctx.theme);
+    }
+    const vars = ctx.styles && ctx.styles.variables;
+    if (vars && typeof vars === "object") {
+      Object.entries(vars).forEach(([k, v]) => {
+        if (typeof k === "string" && k.startsWith("--") && typeof v === "string") {
+          root.style.setProperty(k, v);
+        }
+      });
+    }
+  }
+
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => notifySize()).observe(card);
+  }
+
   if (window.parent && window.parent !== window) {
+    const initReqId = 1;
     window.addEventListener("message", (event) => {
       const msg = event.data;
       if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
+      if (msg.id === initReqId && msg.result) {
+        applyHostContext(msg.result.hostContext);
+        window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }, "*");
+        notifySize();
+        return;
+      }
+      if (msg.method === "ui/notifications/host-context-changed") {
+        applyHostContext(msg.params);
+        return;
+      }
       if (msg.method === "ui/notifications/tool-input" && msg.params) {
         renderInput(msg.params.arguments);
         setMeta(msg.params.result || {});
@@ -417,18 +448,22 @@ body {
       if (msg.method === "ui/notifications/tool-result" && msg.params) {
         const sc = msg.params.structuredContent;
         if (sc && typeof sc === "object") {
-          const out = JSON.stringify(sc, null, 2);
+          if (typeof sc.status === "string") setStatus(sc.status);
+          const payload = sc.data !== undefined ? sc.data : sc;
+          const out = typeof payload === "string" ? payload : JSON.stringify(payload, null, 2);
           setOutputText(out);
           setMeta(sc);
-          setBanner(sc.error || sc.status === "FAILED" || sc.status === "DENIED" ? (sc.error || sc.status) : null, sc.approveCommand || null);
+          const errMsg = sc.error
+            ? (typeof sc.error === "string" ? sc.error : (sc.error.message || sc.error.code || "Execution error"))
+            : (sc.status === "FAILED" || sc.status === "DENIED" ? sc.status : null);
+          setBanner(errMsg, sc.approveCommand || null);
         } else if (Array.isArray(msg.params.content) && msg.params.content[0] && typeof msg.params.content[0].text === "string") {
           setOutputText(msg.params.content[0].text);
         }
         notifySize();
       }
     });
-    window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }, "*");
-    window.parent.postMessage({ jsonrpc: "2.0", id: 1, method: "ui/initialize", params: { appInfo: { name: "codemode-execute-card", version: "0.3.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" } }, "*");
+    window.parent.postMessage({ jsonrpc: "2.0", id: initReqId, method: "ui/initialize", params: { appInfo: { name: "codemode-execute-card", version: "0.3.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" } }, "*");
   }
 })();
 </script>
